@@ -42,14 +42,19 @@ export type Usage = {
   server_tool_use?: { web_search_requests?: number } | null;
 };
 
-export function estimateCost(model: string, usage: Usage): number {
+/** The price row for a model; Haiku 5.5's higher tier applies when the whole prompt (cache included) is over 100,000 tokens. */
+function priceFor(model: string, promptTokens: number): Price {
   const row = PRICES.find((p) => p.match.test(model)) ?? PRICES[1];
+  return row.over100k && promptTokens > 100_000 ? row.over100k : row.price;
+}
+
+export function estimateCost(model: string, usage: Usage): number {
   const input = usage.input_tokens ?? 0;
   const output = usage.output_tokens ?? 0;
   const cacheRead = usage.cache_read_input_tokens ?? 0;
   const cacheWrite = usage.cache_creation_input_tokens ?? 0;
   const searches = usage.server_tool_use?.web_search_requests ?? 0;
-  const price = row.over100k && input + cacheRead + cacheWrite > 100_000 ? row.over100k : row.price;
+  const price = priceFor(model, input + cacheRead + cacheWrite);
   return (
     (input * price.input + output * price.output + cacheRead * price.cacheRead + cacheWrite * price.cacheWrite) / 1_000_000 +
     searches * SEARCH_PRICE
@@ -128,6 +133,36 @@ export function rowCost(r: CostRow): number {
   });
 }
 
+/**
+ * What prompt caching did to one logged call, in dollars: tokens re-read from
+ * the cache would otherwise have been billed as normal input, and tokens
+ * written to it paid the write premium on top of normal input. Positive means
+ * money saved. Never applies to rows with no cache tokens.
+ */
+export function cacheSavingUsd(r: CostRow): number {
+  const read = r.cache_read ?? 0;
+  const write = r.cache_write ?? 0;
+  if (!r.model || (read === 0 && write === 0)) return 0;
+  const price = priceFor(r.model, (r.input_tokens ?? 0) + read + write);
+  return (read * (price.input - price.cacheRead) - write * (price.cacheWrite - price.input)) / 1_000_000;
+}
+
+export type CacheSummary = { readShare: number; savedUsd: number };
+
+/** Share of all input tokens that came from the cache, and the net dollars caching saved. */
+export function cacheSummary(rows: CostRow[]): CacheSummary {
+  let input = 0;
+  let read = 0;
+  let saved = 0;
+  for (const r of rows) {
+    if (!r.model || /voyage/i.test(r.model)) continue;
+    input += (r.input_tokens ?? 0) + (r.cache_read ?? 0) + (r.cache_write ?? 0);
+    read += r.cache_read ?? 0;
+    saved += cacheSavingUsd(r);
+  }
+  return { readShare: input > 0 ? read / input : 0, savedUsd: saved };
+}
+
 /** Dollars spent since midnight UTC by the given features, from the app's own log. */
 export async function spentTodayUsd(features: string[]): Promise<number> {
   const start = new Date();
@@ -144,8 +179,8 @@ export async function spentTodayUsd(features: string[]): Promise<number> {
 
 export type SpendRow = { feature: string; calls: number; searches: number; cost: number };
 
-/** Spend by feature since `since`, highest first. */
-export async function spendByFeature(since: Date): Promise<{ rows: SpendRow[]; total: number }> {
+/** Spend by feature since `since`, highest first, plus what prompt caching saved over the same window. */
+export async function spendByFeature(since: Date): Promise<{ rows: SpendRow[]; total: number; cache: CacheSummary }> {
   const { data, error } = await getSupabaseAdmin()
     .from("model_calls")
     .select(`feature, ${COST_COLUMNS}`)
@@ -161,5 +196,5 @@ export async function spendByFeature(since: Date): Promise<{ rows: SpendRow[]; t
     map.set(r.feature, row);
   }
   const rows = Array.from(map.values()).sort((a, b) => b.cost - a.cost);
-  return { rows, total: rows.reduce((s, r) => s + r.cost, 0) };
+  return { rows, total: rows.reduce((s, r) => s + r.cost, 0), cache: cacheSummary((data ?? []) as unknown as CostRow[]) };
 }

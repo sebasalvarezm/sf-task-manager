@@ -51,6 +51,7 @@ import {
   type QualityFlagKey,
   type QualityThresholds,
 } from "@/lib/outreach-quality";
+import { cacheLine } from "@/lib/cache-line";
 
 // ── Types mirroring API responses ────────────────────────────────────────────
 
@@ -2557,8 +2558,10 @@ const FEATURE_LABEL: Record<string, string> = {
 };
 
 /** AI spend by feature, logged by the app itself, so the console is not the only place that knows. */
+type SpendBlock = { rows: SpendRow[]; total: number; cache?: { readShare: number; savedUsd: number } };
+
 function SpendCard() {
-  const [data, setData] = useState<{ week: { rows: SpendRow[]; total: number }; month: { rows: SpendRow[]; total: number }; missing?: boolean } | null>(null);
+  const [data, setData] = useState<{ week: SpendBlock; month: SpendBlock; missing?: boolean } | null>(null);
   const [range, setRange] = useState<"week" | "month">("week");
   useEffect(() => {
     fetch("/api/stats/spend")
@@ -2582,7 +2585,8 @@ function SpendCard() {
         </div>
       }
     >
-      <p className="mb-3 text-2xl font-normal text-ink">${block.total.toFixed(2)}</p>
+      <p className={`${cacheLine(block.cache) ? "mb-1" : "mb-3"} text-2xl font-normal text-ink`}>${block.total.toFixed(2)}</p>
+      {cacheLine(block.cache) && <p className="mb-3 text-xs text-ink-secondary">{cacheLine(block.cache)}</p>}
       {block.rows.length === 0 ? (
         <p className="text-sm text-ink-secondary">No logged calls yet. Spend appears here as the app runs.</p>
       ) : (

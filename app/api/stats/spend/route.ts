@@ -24,7 +24,7 @@ export async function GET() {
 }
 
 /** Discovery's Parallel and PDL calls (vendor_calls), as rows beside the model spend. Missing table: unchanged. */
-async function withVendorSpend(base: { rows: SpendRow[]; total: number }, since: Date): Promise<{ rows: SpendRow[]; total: number }> {
+async function withVendorSpend<B extends { rows: SpendRow[]; total: number }>(base: B, since: Date): Promise<B> {
   const { data, error } = await getSupabaseAdmin().from("vendor_calls").select("vendor, cost_usd, credits").eq("mock", false).gte("created_at", since.toISOString()).limit(10000);
   if (error || !data?.length) return base;
   const parallel: SpendRow = { feature: "discovery_parallel", calls: 0, searches: 0, cost: 0 };
@@ -35,5 +35,5 @@ async function withVendorSpend(base: { rows: SpendRow[]; total: number }, since:
     row.cost += Number(r.cost_usd ?? 0);
   }
   const rows = [...base.rows, ...[parallel, pdl].filter((r) => r.calls > 0)].sort((a, b) => b.cost - a.cost);
-  return { rows, total: rows.reduce((s, r) => s + r.cost, 0) };
+  return { ...base, rows, total: rows.reduce((s, r) => s + r.cost, 0) };
 }

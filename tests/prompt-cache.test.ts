@@ -5,7 +5,8 @@ vi.mock("@/lib/wayback-cooldown", () => ({ readSharedWaybackCooldown: async () =
 vi.mock("@/lib/wayback-cache", () => ({ getCachedSnapshot: async () => null, putCachedSnapshot: async () => undefined }));
 
 import { estimateTokens, hasCacheBreakpoint, mayLoopOnServerTool, minCacheTokens, withPromptCache } from "@/lib/prompt-cache";
-import { trackedCreate } from "@/lib/model-cost";
+import { cacheSavingUsd, cacheSummary, trackedCreate } from "@/lib/model-cost";
+import { cacheLine } from "@/lib/cache-line";
 import { searchFoundingYearWeb } from "@/lib/scout";
 
 const LONG = "Write like Seb. ".repeat(400); // ~6,400 chars, well over any 512 or 1,024 token minimum
@@ -122,5 +123,41 @@ describe("wiring", () => {
     const client = { messages: { create: async (p: Record<string, unknown>) => { sent.push(p); return reply("end_turn"); } } };
     expect(await searchFoundingYearWeb(client as never, "https://acme.com")).toBe(1998);
     expect(sent[0].cache_control).toEqual({ type: "ephemeral" });
+  });
+});
+
+describe("Stats: what caching saved", () => {
+  const row = (r: Partial<{ model: string; input_tokens: number; cache_read: number; cache_write: number }>) => ({
+    model: "claude-sonnet-5-5", input_tokens: 0, output_tokens: 0, cache_read: 0, cache_write: 0, searches: 0, cost_usd: 0, ...r,
+  });
+
+  it("a cache read saves the gap to normal input; a write pays the premium (Sonnet 5.5: $2 in, $0.10 read, $2.50 write)", () => {
+    expect(cacheSavingUsd(row({ cache_read: 1_000_000 }))).toBeCloseTo(1.9);
+    expect(cacheSavingUsd(row({ cache_write: 1_000_000 }))).toBeCloseTo(-0.5);
+    expect(cacheSavingUsd(row({ input_tokens: 5_000 }))).toBe(0);
+  });
+
+  it("a five-search research call: the re-reads it no longer pays for outweigh the writes", () => {
+    // Prompt 1,500 tokens, five searches of ~8,000 tokens each (the docs' pattern: each result cached before the next step).
+    const P = 1_500, R = 8_000;
+    const writes = P + 5 * R;
+    const reads = 5 * P + (0 + 1 + 2 + 3 + 4) * R;
+    const uncachedInput = 6 * P + 15 * R;
+    const saved = cacheSavingUsd(row({ cache_read: reads, cache_write: writes }));
+    const uncachedCost = (uncachedInput * 2) / 1_000_000;
+    expect(saved / uncachedCost).toBeGreaterThan(0.5);
+  });
+
+  it("summarises read share and net saving, ignoring Voyage rows", () => {
+    const s = cacheSummary([row({ input_tokens: 1_000, cache_read: 3_000 }), { ...row({ input_tokens: 9_999_999 }), model: "voyage-4" }]);
+    expect(s.readShare).toBeCloseTo(0.75);
+    expect(s.savedUsd).toBeCloseTo((3_000 * 1.9) / 1_000_000);
+  });
+
+  it("shows one plain line, and nothing before caching has done anything", () => {
+    expect(cacheLine({ readShare: 0.614, savedUsd: 4.2 })).toBe("Prompt cache: 61% of input re-read from cache, saved $4.20");
+    expect(cacheLine({ readShare: 0.02, savedUsd: -0.03 })).toBe("Prompt cache: 2% of input re-read from cache, cost $0.03 extra");
+    expect(cacheLine({ readShare: 0, savedUsd: 0 })).toBeNull();
+    expect(cacheLine(undefined)).toBeNull();
   });
 });
