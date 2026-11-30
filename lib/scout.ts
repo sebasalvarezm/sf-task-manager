@@ -8,6 +8,7 @@
 
 import Anthropic from "@anthropic-ai/sdk";
 import { recordModelCall, type Usage } from "./model-cost";
+import { withPromptCache } from "./prompt-cache";
 import { MODELS, stripCites } from "./anthropic";
 import { readSharedWaybackCooldown, writeSharedWaybackCooldown } from "./wayback-cooldown";
 import { guardAddress, guardTown } from "./location-guard";
@@ -637,9 +638,11 @@ async function callClaude(
   requestOptions?: { timeout?: number }
 ): Promise<any> {
   const RETRYABLE = [500, 503, 529];
+  // Caching on where it saves money (see prompt-cache.ts). Same prompt text.
+  const request = withPromptCache(opts);
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
-      const message = await client.messages.create(opts, requestOptions);
+      const message = await client.messages.create(request, requestOptions);
       void recordModelCall("sourcing", String((opts as { model?: string }).model ?? ""), (message as { usage?: Usage }).usage);
       return message;
     } catch (err) {

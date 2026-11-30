@@ -1,5 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { getSupabaseAdmin } from "./supabase";
+import { withPromptCache } from "./prompt-cache";
 
 import { AsyncLocalStorage } from "node:async_hooks";
 
@@ -90,21 +91,23 @@ export async function recordModelCall(feature: string, model: string, usage: Usa
 /**
  * client.messages.create with the spend logged under `feature`. Same arguments
  * and the same return value as the SDK call, so existing call sites can switch
- * by changing one line.
+ * by changing one line. Prompt caching is switched on here where it saves
+ * money (see prompt-cache.ts); the prompt text itself is never changed.
  */
 export async function trackedCreate(
   client: Anthropic,
   feature: string,
   params: Anthropic.Messages.MessageCreateParamsNonStreaming,
 ): Promise<Anthropic.Messages.Message> {
-  let message = await client.messages.create(params);
+  const request = withPromptCache(params);
+  let message = await client.messages.create(request);
   void recordModelCall(feature, params.model, message.usage as unknown as Usage);
   // A reply that hit the token ceiling stops mid-sentence (or mid-JSON). That
   // happened to roughly one Inbox draft in eight: the model sometimes uses
   // part of a tight budget before writing. Retry once with three times the
   // room rather than hand Seb half an email.
   if (message.stop_reason === "max_tokens" && params.max_tokens < 4000) {
-    message = await client.messages.create({ ...params, max_tokens: Math.min(4000, params.max_tokens * 3) });
+    message = await client.messages.create({ ...request, max_tokens: Math.min(4000, params.max_tokens * 3) });
     void recordModelCall(feature, params.model, message.usage as unknown as Usage);
   }
   return message;
