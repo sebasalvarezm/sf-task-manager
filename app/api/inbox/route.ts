@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdmin } from "@/lib/auth";
-import { listInbox, refreshInbox, reclassifyInboxRow, updateInboxRow, markInboxUnread, dismissInboxRow, undismissInboxRow, remindAfterOutOfOffice, type InboxStatus } from "@/lib/inbox";
+import { listInbox, refreshInbox, reclassifyInboxRow, linkInboxAccount, updateInboxRow, markInboxUnread, dismissInboxRow, undismissInboxRow, remindAfterOutOfOffice, type InboxStatus } from "@/lib/inbox";
 
 export const dynamic = "force-dynamic";
 // Refresh reads every candidate thread and classifies it inline.
@@ -40,7 +40,7 @@ export async function POST(request: NextRequest) {
   }
 }
 
-/** PATCH { messageId, status?, draftBody?, suggestedDate?, sentiment?, reclassify?, markUnread?, dismiss?, undismiss?, oooReminder? } */
+/** PATCH { messageId, status?, draftBody?, suggestedDate?, sentiment?, reclassify?, markUnread?, dismiss?, undismiss?, oooReminder?, linkAccount? } */
 export async function PATCH(request: NextRequest) {
   if (!(await isAdmin())) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   try {
@@ -55,8 +55,16 @@ export async function PATCH(request: NextRequest) {
       dismiss?: boolean;
       undismiss?: boolean;
       oooReminder?: boolean;
+      linkAccount?: { accountId?: string; accountName?: string } | null;
     };
     if (!body.messageId) return NextResponse.json({ error: "Missing message" }, { status: 400 });
+    if ("linkAccount" in body) {
+      const a = body.linkAccount;
+      if (a !== null && (typeof a?.accountId !== "string" || !/^[a-zA-Z0-9]{15,18}$/.test(a.accountId) || typeof a.accountName !== "string" || !a.accountName.trim())) {
+        return NextResponse.json({ error: "Pick an account from the search results." }, { status: 400 });
+      }
+      return NextResponse.json({ item: await linkInboxAccount(body.messageId, a ? { accountId: a.accountId!, accountName: a.accountName!.trim().slice(0, 255) } : null) });
+    }
     if (body.dismiss) return NextResponse.json(await dismissInboxRow(body.messageId));
     if (body.undismiss) return NextResponse.json({ item: await undismissInboxRow(body.messageId) });
     if (body.oooReminder) return NextResponse.json(await remindAfterOutOfOffice(body.messageId));

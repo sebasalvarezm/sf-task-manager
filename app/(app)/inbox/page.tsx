@@ -14,7 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RefreshCw, ChevronDown, ChevronRight, MoreHorizontal, PenLine, X, Plane, UserX } from "lucide-react";
 import { Alert } from "@/app/components/ui/Alert";
 import { PageContent } from "@/app/components/ui/PageContent";
-import { REPLY_TYPES, REPLY_TYPE_LABEL, replyDefaults, type ReplyType } from "@/lib/inbox-classify";
+import { REPLY_TYPES, REPLY_TYPE_LABEL, companyFromSubject, replyDefaults, type ReplyType } from "@/lib/inbox-classify";
 
 type Sentiment = "positive" | "neutral" | "negative" | "unclear";
 type Status = "new" | "drafted" | "sent" | "skipped";
@@ -31,7 +31,7 @@ type Row = {
   thread: ThreadMessage[];
   account_id: string | null;
   account_name: string | null;
-  account_matched_by: "contact" | "domain" | "subject" | null;
+  account_matched_by: "contact" | "domain" | "subject" | "manual" | null;
   sentiment: Sentiment | null;
   timing_text: string | null;
   suggested_date: string | null;
@@ -115,6 +115,12 @@ export default function InboxPage() {
   const sendRef = useRef<() => void>(() => {});
   const draftSeq = useRef(0);
   const [visibleHeight, setVisibleHeight] = useState<number | null>(null);
+  // Salesforce account search, for replies no rule could match (like Call Logger)
+  const [acctChanging, setAcctChanging] = useState(false);
+  const [acctQuery, setAcctQuery] = useState("");
+  const [acctResults, setAcctResults] = useState<AccountHit[] | null>(null);
+  const [acctSearching, setAcctSearching] = useState(false);
+  const [acctSaving, setAcctSaving] = useState(false);
 
   // Signature
   const [sigOpen, setSigOpen] = useState(false);
@@ -255,6 +261,9 @@ export default function InboxPage() {
     setMenuOpen(false);
     setDraftIssues([]);
     setArmed(false);
+    setAcctChanging(false);
+    setAcctResults(null);
+    setAcctQuery(open ? accountGuess(open) : "");
     if (!open) return;
     const type = open.reply_type;
     const d = replyDefaults(type, open, today());
@@ -401,6 +410,45 @@ export default function InboxPage() {
       setSheetError(err instanceof Error ? err.message : "Could not send");
     } finally {
       setSending(false);
+    }
+  }
+
+  async function searchAccounts() {
+    const q = acctQuery.trim();
+    if (q.length < 2) return;
+    setAcctSearching(true);
+    setSheetError(null);
+    try {
+      const res = await fetch(`/api/salesforce/search-accounts?q=${encodeURIComponent(q)}`);
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.error ?? "Could not search Salesforce");
+      setAcctResults(((data?.accounts ?? []) as AccountHit[]).slice(0, 8));
+    } catch (err) {
+      setSheetError(err instanceof Error ? err.message : "Could not search Salesforce");
+    } finally {
+      setAcctSearching(false);
+    }
+  }
+
+  async function linkAccount(account: AccountHit) {
+    if (!open || acctSaving) return;
+    setAcctSaving(true);
+    setSheetError(null);
+    try {
+      const res = await fetch("/api/inbox", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messageId: open.message_id, linkAccount: { accountId: account.accountId, accountName: account.accountName } }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.item) throw new Error(data?.error ?? "Could not link the account");
+      replaceRow(data.item);
+      setAcctChanging(false);
+      setAcctResults(null);
+    } catch (err) {
+      setSheetError(err instanceof Error ? err.message : "Could not link the account");
+    } finally {
+      setAcctSaving(false);
     }
   }
 
@@ -577,6 +625,81 @@ export default function InboxPage() {
                     : null}
                 </div>
 
+                {/* Salesforce account: shown, changeable, or searched for by hand */}
+                {!open.is_broker_intro ? (
+                  <div className="mt-4 overflow-hidden rounded-xl bg-white">
+                    {open.account_id && !acctChanging ? (
+                      <div className="flex items-center justify-between gap-3 px-4 py-3">
+                        <span className="min-w-0">
+                          <span className="block text-[15px] text-ink">Salesforce account</span>
+                          <span className="block truncate text-[13px] text-ink-muted">
+                            {open.account_name}{open.account_matched_by ? ` · ${MATCHED_BY_LABEL[open.account_matched_by]}` : ""}
+                          </span>
+                        </span>
+                        <button type="button" disabled={sending} onClick={() => setAcctChanging(true)} className="shrink-0 text-[15px] text-info disabled:text-ink-muted">
+                          Change
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="px-4 py-3">
+                        <span className="block text-[15px] text-ink">Salesforce account</span>
+                        <span className="block text-[13px] text-ink-muted">
+                          {acctChanging ? "Pick the right account." : "No account matched. Search to link it."}
+                          {open.from_email ? ` Future replies from ${open.from_email} will link themselves.` : ""}
+                        </span>
+                        <div className="mt-2 flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={acctQuery}
+                            autoFocus={acctChanging}
+                            onChange={(e) => setAcctQuery(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                void searchAccounts();
+                              }
+                            }}
+                            placeholder="Account name or website"
+                            className="h-9 min-w-0 flex-1 rounded-lg bg-surface-3 px-3 text-[15px] text-ink placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-info/30"
+                          />
+                          <button
+                            type="button"
+                            disabled={acctSearching || acctQuery.trim().length < 2}
+                            onClick={() => void searchAccounts()}
+                            className="h-9 shrink-0 rounded-lg bg-surface-4 px-3 text-[15px] text-ink hover:bg-line disabled:opacity-50"
+                          >
+                            {acctSearching ? "Searching…" : "Search"}
+                          </button>
+                          {acctChanging ? (
+                            <button type="button" onClick={() => { setAcctChanging(false); setAcctResults(null); }} className="shrink-0 text-[15px] text-info">
+                              Cancel
+                            </button>
+                          ) : null}
+                        </div>
+                        {acctResults ? (
+                          <div className="mt-2 overflow-hidden rounded-lg border border-line">
+                            {acctResults.length === 0 ? (
+                              <p className="px-3 py-2 text-[13px] text-ink-muted">No accounts found. Try fewer words or the website.</p>
+                            ) : (
+                              acctResults.map((a) => (
+                                <button
+                                  key={a.accountId}
+                                  type="button"
+                                  disabled={acctSaving}
+                                  onClick={() => void linkAccount(a)}
+                                  className="block w-full truncate border-b border-line px-3 py-2.5 text-left text-[15px] text-ink last:border-b-0 hover:bg-surface-3 disabled:opacity-50"
+                                >
+                                  {a.accountName}
+                                </button>
+                              ))
+                            )}
+                          </div>
+                        ) : null}
+                      </div>
+                    )}
+                  </div>
+                ) : null}
+
                 {/* Reply type */}
                 <p className="mb-1.5 mt-5 px-1 text-[13px] uppercase tracking-wide text-ink-muted">Reply</p>
                 <div className="grid grid-cols-2 gap-0.5 rounded-lg bg-surface-4 p-0.5 sm:grid-cols-4">
@@ -701,6 +824,23 @@ function IconButton({ label, onClick, disabled, children }: { label: string; onC
       {children}
     </button>
   );
+}
+
+type AccountHit = { accountId: string; accountName: string; accountUrl?: string };
+
+const MATCHED_BY_LABEL: Record<NonNullable<Row["account_matched_by"]>, string> = {
+  contact: "matched by contact",
+  domain: "matched by email domain",
+  subject: "matched by subject",
+  manual: "picked by you",
+};
+
+/** Starting text for the account search: the company in the subject, else the sender's domain. */
+function accountGuess(row: Row): string {
+  const fromSubject = companyFromSubject(row.subject);
+  if (fromSubject) return fromSubject;
+  const domain = (row.from_email ?? "").split("@")[1] ?? "";
+  return /^(gmail|outlook|hotmail|yahoo|icloud|live|me|aol|proton)\./i.test(domain) ? "" : domain.split(".")[0] ?? "";
 }
 
 function MenuItem({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {

@@ -46,6 +46,7 @@ import {
   type ThreadMessage,
 } from "./inbox-classify";
 import { readInboxMeta, saveInboxMeta } from "./inbox-meta";
+import { readAccountLinks, saveAccountLink } from "./inbox-account-links";
 import { similarReplies } from "./reply-search";
 import { recordDraft, recordFinal, refreshLearnedRules } from "./draft-learning";
 import { learnedStyleText } from "./email-words";
@@ -73,7 +74,7 @@ export type InboxRow = {
   has_mine: boolean;
   account_id: string | null;
   account_name: string | null;
-  account_matched_by: "contact" | "domain" | "subject" | null;
+  account_matched_by: "contact" | "domain" | "subject" | "manual" | null;
   sentiment: Sentiment | null;
   timing_text: string | null;
   suggested_date: string | null;
@@ -457,6 +458,8 @@ export async function refreshInbox(days = 14): Promise<InboxRefreshSummary> {
   const domains = fresh.map((c) => domainOf(c.from?.emailAddress?.address)).filter((d): d is string => Boolean(d) && !isFreeMailDomain(d));
   const subjectNames = fresh.map((c) => companyFromSubject(c.subject)).filter((n): n is string => Boolean(n));
   const { byEmail, byDomain, byName } = await matchAccounts(emails, domains, subjectNames);
+  // Accounts Seb picked by hand for a sender win over every automatic rule.
+  const manualLinks = await readAccountLinks().catch(() => ({}) as Awaited<ReturnType<typeof readAccountLinks>>);
 
   const metaById: Record<string, ReturnType<typeof metaEntry>> = {};
   const rawRows = await mapLimit(fresh, 4, async (m) => {
@@ -482,8 +485,10 @@ export async function refreshInbox(days = 14): Promise<InboxRefreshSummary> {
     if (!hasMine && dismissedSenders.has(email)) return null;
 
     let account: AccountHit | null = null;
-    let matchedBy: "contact" | "domain" | "subject" | null = null;
-    if (byEmail.has(email)) { account = byEmail.get(email)!; matchedBy = "contact"; }
+    let matchedBy: InboxRow["account_matched_by"] = null;
+    const manual = manualLinks[email];
+    if (manual) { account = { accountId: manual.accountId, accountName: manual.accountName, website: null }; matchedBy = "manual"; }
+    else if (byEmail.has(email)) { account = byEmail.get(email)!; matchedBy = "contact"; }
     else if (domain && !isFreeMailDomain(domain) && byDomain.has(domain)) { account = byDomain.get(domain)!; matchedBy = "domain"; }
     else {
       const name = companyFromSubject(m.subject);
@@ -582,10 +587,30 @@ export async function updateInboxRow(
   return (await withMeta([data as InboxRowColumns]))[0];
 }
 
+/**
+ * Seb picked the account by hand (or, with null, cleared it). The pick is also
+ * remembered for this sender, so their next reply links itself.
+ */
+export async function linkInboxAccount(messageId: string, account: { accountId: string; accountName: string } | null): Promise<InboxRow> {
+  const row = await getRow(messageId);
+  const updated = await updateInboxRow(messageId, account
+    ? { account_id: account.accountId, account_name: account.accountName, account_matched_by: "manual" }
+    : { account_id: null, account_name: null, account_matched_by: null });
+  if (row.from_email) await saveAccountLink(row.from_email, account).catch(() => undefined);
+  return updated;
+}
+
 /** Re-run the classifier for one row (after Seb hits "Reclassify"). */
 export async function reclassifyInboxRow(messageId: string): Promise<InboxRow> {
   const supabase = getSupabaseAdmin();
   const row = await getRow(messageId);
+  const manual = row.from_email ? (await readAccountLinks().catch(() => ({}) as Awaited<ReturnType<typeof readAccountLinks>>))[row.from_email.toLowerCase()] : undefined;
+  if (!row.account_id && manual) {
+    await updateInboxRow(messageId, { account_id: manual.accountId, account_name: manual.accountName, account_matched_by: "manual" });
+    row.account_id = manual.accountId;
+    row.account_name = manual.accountName;
+    row.account_matched_by = "manual";
+  }
   if (!row.account_id && row.from_email) {
     const domain = domainOf(row.from_email);
     const name = companyFromSubject(row.subject);

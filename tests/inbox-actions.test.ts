@@ -66,7 +66,8 @@ vi.stubGlobal("fetch", async (url: string, init?: { method?: string; body?: stri
   return new Response("{}", { status: 200 });
 });
 
-import { dismissInboxRow, listInbox, remindAfterOutOfOffice, sendInboxReply, undismissInboxRow } from "@/lib/inbox";
+import { dismissInboxRow, linkInboxAccount, listInbox, remindAfterOutOfOffice, sendInboxReply, undismissInboxRow } from "@/lib/inbox";
+import { readAccountLinks } from "@/lib/inbox-account-links";
 import { saveInboxMeta } from "@/lib/inbox-meta";
 
 const base = (id: string, o: Row = {}) => ({
@@ -140,5 +141,34 @@ describe("out of office", () => {
     await expect(remindAfterOutOfOffice("m1")).rejects.toThrow(/account/);
     await expect(remindAfterOutOfOffice("m2")).rejects.toThrow(/return date/);
     expect(sf.tasks).toEqual([]);
+  });
+});
+
+describe("picking the Salesforce account by hand", () => {
+  const phil = { subject: "RE: Agile Group & Valstone Partnership", from_name: "Phil Jones", from_email: "pjones@redthorn.com", from_domain: "redthorn.com", account_id: null, account_name: null, account_matched_by: null };
+
+  it("links the reply, and Send then marks that account Responded", async () => {
+    db.inbox_replies.push(base("m1", phil));
+    const item = await linkInboxAccount("m1", { accountId: "001AGILE", accountName: "Agile Group" });
+    expect(item).toMatchObject({ account_id: "001AGILE", account_name: "Agile Group", account_matched_by: "manual" });
+    await sendInboxReply({ messageId: "m1", body: "Hi Phil,\n\nEarly in the New Year works well.\n\nBest,\nSebastian", rceDays: null, sentiment: "positive", cc: true });
+    expect(sf.responded).toEqual(["001AGILE:positive"]);
+  });
+
+  it("remembers the pick for that sender, so their next reply links itself", async () => {
+    db.inbox_replies.push(base("m1", phil));
+    await linkInboxAccount("m1", { accountId: "001AGILE", accountName: "Agile Group" });
+    const links = await readAccountLinks();
+    expect(links["pjones@redthorn.com"]).toMatchObject({ accountId: "001AGILE", accountName: "Agile Group" });
+  });
+
+  it("a later pick replaces the first; clearing forgets it", async () => {
+    db.inbox_replies.push(base("m1", phil));
+    await linkInboxAccount("m1", { accountId: "001WRONG", accountName: "Agile Wrong" });
+    await linkInboxAccount("m1", { accountId: "001AGILE", accountName: "Agile Group" });
+    expect((await readAccountLinks())["pjones@redthorn.com"].accountId).toBe("001AGILE");
+    const cleared = await linkInboxAccount("m1", null);
+    expect(cleared).toMatchObject({ account_id: null, account_name: null, account_matched_by: null });
+    expect((await readAccountLinks())["pjones@redthorn.com"]).toBeUndefined();
   });
 });
