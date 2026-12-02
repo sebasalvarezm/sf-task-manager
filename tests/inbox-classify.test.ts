@@ -37,6 +37,13 @@ describe("inbox: domains and subjects", () => {
     expect(companyFromSubject("Re: Nomitech & Valstone")).toBe("Nomitech");
     expect(companyFromSubject("Quick follow-up")).toBeNull();
   });
+  it("allows words after Valstone, and reads 'and'/'x' only as whole words", () => {
+    expect(companyFromSubject("RE: Agile Group & Valstone Partnership")).toBe("Agile Group");
+    expect(companyFromSubject("Re: Acme / Valstone intro")).toBe("Acme");
+    expect(companyFromSubject("Matrix & Valstone")).toBe("Matrix");
+    expect(companyFromSubject("Acme x Valstone")).toBe("Acme");
+    expect(companyFromSubject("Valstones are great")).toBeNull();
+  });
 });
 
 describe("inbox: next touch", () => {

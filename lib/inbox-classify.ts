@@ -135,9 +135,13 @@ export function isFreeMailDomain(domain: string | null): boolean {
 /** "Valstone & Enkon" / "Valstone / Enkon" / "Enkon & Valstone" → "Enkon". */
 export function companyFromSubject(subject: string | null | undefined): string | null {
   const cleaned = (subject ?? "").replace(/^(re|fw|fwd|aw|tr)\s*:\s*/gi, "").trim();
+  // "&", "/" or "-" with or without spaces; "and" or "x" only as whole words,
+  // so "Matrix & Valstone" stays "Matrix", not "Matri".
+  const sep = String.raw`(?:\s*[&/\-]\s*|\s+(?:and|x)\s+)`;
   const m =
-    cleaned.match(/^valstone\s*(?:&|\/|and|x|-)\s*(.+)$/i) ??
-    cleaned.match(/^(.+?)\s*(?:&|\/|and|x|-)\s*valstone$/i);
+    cleaned.match(new RegExp(`^valstone${sep}(.+)$`, "i")) ??
+    // Words after "Valstone" are allowed: "Agile Group & Valstone Partnership".
+    cleaned.match(new RegExp(`^(.+?)${sep}valstone\\b.*$`, "i"));
   if (!m) return null;
   const name = m[1].replace(/[:\-–—].*$/, "").trim();
   return name.length >= 2 ? name : null;

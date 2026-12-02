@@ -186,9 +186,10 @@ type AccountHit = { accountId: string; accountName: string; website: string | nu
 /**
  * Match senders to Salesforce accounts in one pass, in this order:
  * the sender is a Contact on the account (their email, exactly), the sender's
- * domain is the account's website, or the subject names the company.
+ * domain is the account's website or a colleague's (another Contact at that
+ * domain, when they all sit on one account), or the subject names the company.
  */
-async function matchAccounts(
+export async function matchAccounts(
   emails: string[],
   domains: string[],
   subjectNames: string[],
@@ -238,6 +239,29 @@ async function matchAccounts(
     const loose = hits.filter((h) => (normalizeDomain(h.website) ?? "").endsWith(`.${d}`));
     const pick = exact[0] ?? loose[0];
     if (pick) byDomain.set(d, pick);
+  }
+  // Owners often write from a parent or holding company's domain (Phil Jones
+  // of Agile Group writes from redthorn.com), so no website matches. If a
+  // colleague at that domain is already a Contact, use their account, but
+  // only when every Contact at that domain sits on the same account.
+  const noWebsite = uniqueDomains.filter((d) => !byDomain.has(d));
+  if (noWebsite.length > 0) {
+    try {
+      type DomainContact = { Email: string | null; AccountId: string | null; Account?: { Name?: string; Website?: string | null } | null };
+      const colleagues = await sfQuery<DomainContact>(
+        `SELECT Email, AccountId, Account.Name, Account.Website FROM Contact WHERE AccountId != null AND (${noWebsite.map((d) => `Email LIKE '%@${escapeSoql(d)}'`).join(" OR ")}) LIMIT 400`,
+      );
+      for (const d of noWebsite) {
+        const onDomain = colleagues.filter((c) => (c.Email ?? "").toLowerCase().endsWith(`@${d}`) && c.AccountId && c.Account?.Name);
+        const accountIds = new Set(onDomain.map((c) => c.AccountId));
+        if (accountIds.size === 1) {
+          const c = onDomain[0];
+          byDomain.set(d, { accountId: c.AccountId!, accountName: c.Account!.Name!, website: c.Account?.Website ?? null });
+        }
+      }
+    } catch (err) {
+      if (!(err instanceof Error && err.message === "NOT_CONNECTED")) throw err;
+    }
   }
   for (const n of uniqueNames) {
     const ranked = rankAccounts({ kind: "name", name: n }, hits);
