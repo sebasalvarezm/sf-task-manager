@@ -116,7 +116,9 @@ export default function InboxPage() {
   const draftSeq = useRef(0);
   const [visibleHeight, setVisibleHeight] = useState<number | null>(null);
   // Salesforce account search, for replies no rule could match (like Call Logger)
-  const [acctChanging, setAcctChanging] = useState(false);
+  const [acctOpen, setAcctOpen] = useState(false);
+  const acctOpenRef = useRef(false);
+  acctOpenRef.current = acctOpen;
   const [acctQuery, setAcctQuery] = useState("");
   const [acctResults, setAcctResults] = useState<AccountHit[] | null>(null);
   const [acctSearching, setAcctSearching] = useState(false);
@@ -261,7 +263,7 @@ export default function InboxPage() {
     setMenuOpen(false);
     setDraftIssues([]);
     setArmed(false);
-    setAcctChanging(false);
+    setAcctOpen(false);
     setAcctResults(null);
     setAcctQuery(open ? accountGuess(open) : "");
     if (!open) return;
@@ -364,7 +366,10 @@ export default function InboxPage() {
         event.preventDefault();
         sendRef.current();
       }
-      if (event.key === "Escape") setOpenId(null);
+      if (event.key === "Escape") {
+        if (acctOpenRef.current) setAcctOpen(false);
+        else setOpenId(null);
+      }
     }
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -413,8 +418,8 @@ export default function InboxPage() {
     }
   }
 
-  async function searchAccounts() {
-    const q = acctQuery.trim();
+  async function searchAccounts(query?: string) {
+    const q = (query ?? acctQuery).trim();
     if (q.length < 2) return;
     setAcctSearching(true);
     setSheetError(null);
@@ -443,13 +448,21 @@ export default function InboxPage() {
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.item) throw new Error(data?.error ?? "Could not link the account");
       replaceRow(data.item);
-      setAcctChanging(false);
+      setAcctOpen(false);
       setAcctResults(null);
     } catch (err) {
       setSheetError(err instanceof Error ? err.message : "Could not link the account");
     } finally {
       setAcctSaving(false);
     }
+  }
+
+  function toggleAccountPicker() {
+    if (!open) return;
+    const next = !acctOpen;
+    setAcctOpen(next);
+    setMenuOpen(false);
+    if (next && !acctResults && acctQuery.trim().length >= 2) void searchAccounts();
   }
 
   const armedLabel = `Tap again to send${hasAccount ? ` + Salesforce${typeof rceDays === "number" ? `, RCE ${rceDays}d` : ""}` : ""}`;
@@ -585,8 +598,73 @@ export default function InboxPage() {
               {/* Top bar */}
               <div className="relative flex items-center justify-between border-b border-line bg-white px-4 py-3 sm:rounded-t-xl">
                 <button type="button" onClick={() => setOpenId(null)} className="text-[15px] text-info">Close</button>
-                <p className="absolute left-1/2 max-w-[55%] -translate-x-1/2 truncate text-[15px] font-semibold text-ink">{open.account_name ?? open.from_name ?? open.from_email}</p>
-                <button type="button" onClick={() => setMenuOpen((v) => !v)} aria-label="More" className="rounded-full p-1 text-info hover:bg-surface-3">
+                <button
+                  type="button"
+                  onClick={toggleAccountPicker}
+                  disabled={open.is_broker_intro || sending}
+                  title={open.account_id ? `Salesforce account: ${open.account_name} (${MATCHED_BY_LABEL[open.account_matched_by ?? "contact"]}). Click to change.` : "No Salesforce account matched. Click to search."}
+                  className="absolute left-1/2 flex max-w-[60%] -translate-x-1/2 items-center gap-1 rounded-md px-1.5 py-0.5 text-[15px] font-semibold text-ink hover:bg-surface-3 disabled:hover:bg-transparent"
+                >
+                  <span className="truncate">{open.account_name ?? open.from_name ?? open.from_email}</span>
+                  {!open.is_broker_intro ? <ChevronDown size={14} className={`shrink-0 text-ink-muted transition-transform ${acctOpen ? "rotate-180" : ""}`} /> : null}
+                </button>
+                {acctOpen ? (
+                  <>
+                    <div className="fixed inset-0 z-10" onClick={() => setAcctOpen(false)} />
+                    <div className="absolute left-1/2 top-full z-20 mt-1 w-[min(20rem,calc(100vw-2rem))] -translate-x-1/2 overflow-hidden rounded-xl border border-line bg-white shadow-xl">
+                      <p className="px-3 pt-2.5 text-[13px] text-ink-muted">
+                        {open.account_id
+                          ? `${open.account_name} · ${MATCHED_BY_LABEL[open.account_matched_by ?? "contact"]}`
+                          : "No Salesforce account matched. Your pick is remembered for this sender."}
+                      </p>
+                      <div className="flex items-center gap-2 px-3 py-2">
+                        <input
+                          type="text"
+                          value={acctQuery}
+                          autoFocus
+                          onChange={(e) => setAcctQuery(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              void searchAccounts();
+                            }
+                          }}
+                          placeholder="Account name or website"
+                          className="h-9 min-w-0 flex-1 rounded-lg bg-surface-3 px-3 text-[15px] text-ink placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-info/30"
+                        />
+                        <button
+                          type="button"
+                          disabled={acctSearching || acctQuery.trim().length < 2}
+                          onClick={() => void searchAccounts()}
+                          className="h-9 shrink-0 rounded-lg bg-surface-4 px-3 text-[15px] text-ink hover:bg-line disabled:opacity-50"
+                        >
+                          {acctSearching ? "…" : "Search"}
+                        </button>
+                      </div>
+                      {acctResults ? (
+                        <div className="max-h-64 overflow-y-auto border-t border-line">
+                          {acctResults.length === 0 ? (
+                            <p className="px-3 py-2.5 text-[13px] text-ink-muted">No accounts found. Try fewer words or the website.</p>
+                          ) : (
+                            acctResults.map((a) => (
+                              <button
+                                key={a.accountId}
+                                type="button"
+                                disabled={acctSaving}
+                                onClick={() => void linkAccount(a)}
+                                className={`flex w-full items-center justify-between gap-2 border-b border-line px-3 py-2.5 text-left text-[15px] text-ink last:border-b-0 hover:bg-surface-3 disabled:opacity-50 ${a.accountId === open.account_id ? "font-medium" : ""}`}
+                              >
+                                <span className="truncate">{a.accountName}</span>
+                                {a.accountId === open.account_id ? <span className="shrink-0 text-[13px] text-ink-muted">Current</span> : null}
+                              </button>
+                            ))
+                          )}
+                        </div>
+                      ) : null}
+                    </div>
+                  </>
+                ) : null}
+                <button type="button" onClick={() => { setAcctOpen(false); setMenuOpen((v) => !v); }} aria-label="More" className="rounded-full p-1 text-info hover:bg-surface-3">
                   <MoreHorizontal size={20} />
                 </button>
                 {menuOpen ? (
@@ -624,81 +702,6 @@ export default function InboxPage() {
                       ))
                     : null}
                 </div>
-
-                {/* Salesforce account: shown, changeable, or searched for by hand */}
-                {!open.is_broker_intro ? (
-                  <div className="mt-4 overflow-hidden rounded-xl bg-white">
-                    {open.account_id && !acctChanging ? (
-                      <div className="flex items-center justify-between gap-3 px-4 py-3">
-                        <span className="min-w-0">
-                          <span className="block text-[15px] text-ink">Salesforce account</span>
-                          <span className="block truncate text-[13px] text-ink-muted">
-                            {open.account_name}{open.account_matched_by ? ` · ${MATCHED_BY_LABEL[open.account_matched_by]}` : ""}
-                          </span>
-                        </span>
-                        <button type="button" disabled={sending} onClick={() => setAcctChanging(true)} className="shrink-0 text-[15px] text-info disabled:text-ink-muted">
-                          Change
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="px-4 py-3">
-                        <span className="block text-[15px] text-ink">Salesforce account</span>
-                        <span className="block text-[13px] text-ink-muted">
-                          {acctChanging ? "Pick the right account." : "No account matched. Search to link it."}
-                          {open.from_email ? ` Future replies from ${open.from_email} will link themselves.` : ""}
-                        </span>
-                        <div className="mt-2 flex items-center gap-2">
-                          <input
-                            type="text"
-                            value={acctQuery}
-                            autoFocus={acctChanging}
-                            onChange={(e) => setAcctQuery(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") {
-                                e.preventDefault();
-                                void searchAccounts();
-                              }
-                            }}
-                            placeholder="Account name or website"
-                            className="h-9 min-w-0 flex-1 rounded-lg bg-surface-3 px-3 text-[15px] text-ink placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-info/30"
-                          />
-                          <button
-                            type="button"
-                            disabled={acctSearching || acctQuery.trim().length < 2}
-                            onClick={() => void searchAccounts()}
-                            className="h-9 shrink-0 rounded-lg bg-surface-4 px-3 text-[15px] text-ink hover:bg-line disabled:opacity-50"
-                          >
-                            {acctSearching ? "Searching…" : "Search"}
-                          </button>
-                          {acctChanging ? (
-                            <button type="button" onClick={() => { setAcctChanging(false); setAcctResults(null); }} className="shrink-0 text-[15px] text-info">
-                              Cancel
-                            </button>
-                          ) : null}
-                        </div>
-                        {acctResults ? (
-                          <div className="mt-2 overflow-hidden rounded-lg border border-line">
-                            {acctResults.length === 0 ? (
-                              <p className="px-3 py-2 text-[13px] text-ink-muted">No accounts found. Try fewer words or the website.</p>
-                            ) : (
-                              acctResults.map((a) => (
-                                <button
-                                  key={a.accountId}
-                                  type="button"
-                                  disabled={acctSaving}
-                                  onClick={() => void linkAccount(a)}
-                                  className="block w-full truncate border-b border-line px-3 py-2.5 text-left text-[15px] text-ink last:border-b-0 hover:bg-surface-3 disabled:opacity-50"
-                                >
-                                  {a.accountName}
-                                </button>
-                              ))
-                            )}
-                          </div>
-                        ) : null}
-                      </div>
-                    )}
-                  </div>
-                ) : null}
 
                 {/* Reply type */}
                 <p className="mb-1.5 mt-5 px-1 text-[13px] uppercase tracking-wide text-ink-muted">Reply</p>
