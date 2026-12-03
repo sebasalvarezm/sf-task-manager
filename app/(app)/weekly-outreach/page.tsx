@@ -27,6 +27,9 @@ const WEEKLY_GOAL = 30;
 const MINIMUM_SHEET_ROWS = 35;
 const LIVE_REFRESH_MS = 5_000;
 const GRID_COLUMN_COUNT = 11;
+/** The "Add a company" box at the top of the sheet (desktop header, mobile card). */
+const QUICK_ROW_KEY = "quick";
+const QUICK_TYPE_STORAGE = "weekly-outreach:quick-type";
 
 const STATUSES: Array<{ value: WeeklyOutreachStatus; label: string }> = [
   { value: "queued", label: "Queued" },
@@ -88,6 +91,10 @@ function clipboardGrid(text: string): string[][] {
     .map((line) => line.split("\t").map((cell) => cell.trim()))
     .filter((row) => row.some(Boolean))
     .slice(0, 50);
+}
+
+function createQuickRow(outreachType: WeeklyOutreachType = "E1"): DraftSheetRow {
+  return { key: QUICK_ROW_KEY, outreachType, accountName: "", results: [], searching: false, saving: false, error: null };
 }
 
 function createDraftRows(): DraftSheetRow[] {
@@ -166,6 +173,24 @@ export default function WeeklyOutreachPage() {
   const [weekStart, setWeekStart] = useState(thisWeek);
   const [items, setItems] = useState<WeeklyOutreachItem[]>([]);
   const [draftRows, setDraftRows] = useState<DraftSheetRow[]>(createDraftRows);
+  // The top add box: its type sticks between adds (and across visits).
+  const [quickRow, setQuickRow] = useState<DraftSheetRow>(() => createQuickRow());
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(QUICK_TYPE_STORAGE);
+      if (saved === "E1" || saved === "RCE") setQuickRow((previous) => ({ ...previous, outreachType: saved }));
+    } catch {
+      /* no storage */
+    }
+  }, []);
+  function setQuickType(outreachType: WeeklyOutreachType) {
+    patchDraftRow(QUICK_ROW_KEY, { outreachType, error: null });
+    try {
+      window.localStorage.setItem(QUICK_TYPE_STORAGE, outreachType);
+    } catch {
+      /* no storage */
+    }
+  }
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -288,6 +313,7 @@ export default function WeeklyOutreachPage() {
   useEffect(() => {
     setItems([]);
     setDraftRows(createDraftRows());
+    setQuickRow((previous) => createQuickRow(previous.outreachType || "E1"));
     setError(null);
     setMessage(null);
     setSelectedRowId(null);
@@ -537,6 +563,10 @@ export default function WeeklyOutreachPage() {
   }
 
   function patchDraftRow(key: string, changes: Partial<DraftSheetRow>) {
+    if (key === QUICK_ROW_KEY) {
+      setQuickRow((previous) => ({ ...previous, ...changes }));
+      return;
+    }
     setDraftRows((previous) =>
       previous.map((row) => (row.key === key ? { ...row, ...changes } : row)),
     );
@@ -557,6 +587,7 @@ export default function WeeklyOutreachPage() {
     event: React.ClipboardEvent<HTMLElement>,
     gridRowIndex: number,
     gridColumnIndex: number,
+    defaultType?: WeeklyOutreachType,
   ) {
     const rows = clipboardGrid(event.clipboardData.getData("text/plain"));
     if (rows.length === 0) return;
@@ -617,7 +648,7 @@ export default function WeeklyOutreachPage() {
         }),
       );
       entries = names.flatMap((accountName, index) => {
-        const outreachType = draftRows[startDraftIndex + index]?.outreachType;
+        const outreachType = draftRows[startDraftIndex + index]?.outreachType || defaultType;
         return outreachType ? [{ outreachType, accountName }] : [];
       });
       if (entries.length !== names.length) {
@@ -800,7 +831,11 @@ export default function WeeklyOutreachPage() {
         const withoutDuplicate = previous.filter((item) => item.id !== data.item.id);
         return sortItems([...withoutDuplicate, data.item]);
       });
-      resetDraftRow(row.key);
+      if (row.key === QUICK_ROW_KEY) {
+        patchDraftRow(row.key, { accountName: "", results: [], searching: false, saving: false, error: null });
+      } else {
+        resetDraftRow(row.key);
+      }
       setMessage(`${data.item.account_name} added as ${data.item.outreach_type}.`);
       window.setTimeout(() => companyInputs.current.get(row.key)?.focus(), 0);
     } catch (addError) {
@@ -832,6 +867,43 @@ export default function WeeklyOutreachPage() {
     const onlyResult = row.results.length === 1 ? row.results[0] : undefined;
     void addAccountFromRow(row, exact ?? onlyResult);
   }
+
+  function handleQuickKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "Escape") {
+      patchDraftRow(QUICK_ROW_KEY, { results: [], error: null });
+      return;
+    }
+    if (event.key !== "Enter" || event.shiftKey) return;
+    event.preventDefault();
+    const exact = quickRow.results.find(
+      (result) => result.accountName.trim().toLowerCase() === quickRow.accountName.trim().toLowerCase(),
+    );
+    void addAccountFromRow(quickRow, exact ?? (quickRow.results.length === 1 ? quickRow.results[0] : undefined));
+  }
+
+  // One name or URL pastes as text and searches; several rows (or Type + Company
+  // columns from Excel) save in one go, like pasting into the empty rows below.
+  function handleQuickPaste(event: React.ClipboardEvent<HTMLInputElement>) {
+    const text = event.clipboardData.getData("text/plain").trim();
+    if (!text.includes("\n") && !text.includes("\t")) return;
+    void handleSheetPaste(event, items.length, 1, quickRow.outreachType || undefined);
+  }
+
+  // "/" from anywhere on the page jumps to the add box.
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) return;
+      const input = companyInputs.current.get(QUICK_ROW_KEY);
+      if (!input || input.offsetParent === null) return;
+      event.preventDefault();
+      input.scrollIntoView({ block: "center", behavior: "smooth" });
+      input.focus({ preventScroll: true });
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // Text cells are uncontrolled inputs keyed on their saved value, so a value
   // written in the background (E1 classification) shows up. While a cell has
@@ -1739,7 +1811,7 @@ export default function WeeklyOutreachPage() {
         </div>
 
         <div className="space-y-3 md:hidden">
-          {visibleDraftRows[0] ? (
+          {quickRow ? (
             <div className="rounded-md border border-line bg-white p-4">
               <div className="mb-3 flex items-center justify-between">
                 <h2 className="text-sm text-ink">Add to this week</h2>
@@ -1750,14 +1822,9 @@ export default function WeeklyOutreachPage() {
                   <button
                     key={type}
                     type="button"
-                    onClick={() =>
-                      patchDraftRow(visibleDraftRows[0].key, {
-                        outreachType: type,
-                        error: null,
-                      })
-                    }
+                    onClick={() => setQuickType(type)}
                     className={`h-11 rounded-sm border text-sm font-medium ${
-                      visibleDraftRows[0].outreachType === type
+                      quickRow.outreachType === type
                         ? "border-navy bg-navy text-white"
                         : "border-line-strong bg-white text-ink"
                     }`}
@@ -1768,44 +1835,44 @@ export default function WeeklyOutreachPage() {
               </div>
               <div className="relative">
                 <input
-                  value={visibleDraftRows[0].accountName}
-                  onPaste={(event) => void handleSheetPaste(event, items.length, 1)}
+                  value={quickRow.accountName}
+                  onPaste={handleQuickPaste}
                   onChange={(event) =>
-                    handleCompanyChange(visibleDraftRows[0], event.target.value)
+                    handleCompanyChange(quickRow, event.target.value)
                   }
                   onKeyDown={(event) => {
                     if (event.key === "Enter" && !event.shiftKey) {
                       event.preventDefault();
-                      const exact = visibleDraftRows[0].results.find(
+                      const exact = quickRow.results.find(
                         (result) =>
                           result.accountName.toLowerCase() ===
-                          visibleDraftRows[0].accountName.trim().toLowerCase(),
+                          quickRow.accountName.trim().toLowerCase(),
                       );
                       void addAccountFromRow(
-                        visibleDraftRows[0],
+                        quickRow,
                         exact ??
-                          (visibleDraftRows[0].results.length === 1
-                            ? visibleDraftRows[0].results[0]
+                          (quickRow.results.length === 1
+                            ? quickRow.results[0]
                             : undefined),
                       );
                     }
                   }}
-                  disabled={visibleDraftRows[0].saving}
+                  disabled={quickRow.saving}
                   className="h-12 w-full rounded-sm border border-line-strong bg-white px-3 text-base focus:border-ink focus:outline-none focus:ring-2 focus:ring-surface-4"
                   placeholder="Search Salesforce company"
                 />
-                {visibleDraftRows[0].searching || visibleDraftRows[0].saving ? (
+                {quickRow.searching || quickRow.saving ? (
                   <span className="absolute right-3 top-4 text-xs text-ink-muted">
-                    {visibleDraftRows[0].saving ? "Saving…" : "Searching…"}
+                    {quickRow.saving ? "Saving…" : "Searching…"}
                   </span>
                 ) : null}
-                {visibleDraftRows[0].results.length > 0 ? (
+                {quickRow.results.length > 0 ? (
                   <div className="absolute left-0 right-0 top-12 z-40 max-h-64 overflow-y-auto rounded-b-md border border-line bg-white shadow-xl">
-                    {visibleDraftRows[0].results.map((account) => (
+                    {quickRow.results.map((account) => (
                       <button
                         key={account.accountId}
                         type="button"
-                        onClick={() => void addAccountFromRow(visibleDraftRows[0], account)}
+                        onClick={() => void addAccountFromRow(quickRow, account)}
                         className="block w-full border-b border-line px-3 py-3 text-left last:border-0 hover:bg-surface-3"
                       >
                         <span className="block text-sm font-medium text-ink">{account.accountName}</span>
@@ -1817,8 +1884,8 @@ export default function WeeklyOutreachPage() {
                   </div>
                 ) : null}
               </div>
-              {visibleDraftRows[0].error ? (
-                <p className="mt-2 text-xs text-danger">{visibleDraftRows[0].error}</p>
+              {quickRow.error ? (
+                <p className="mt-2 text-xs text-danger">{quickRow.error}</p>
               ) : null}
             </div>
           ) : null}
@@ -2013,11 +2080,66 @@ export default function WeeklyOutreachPage() {
 
         <div className="hidden rounded-md border border-line bg-white md:block">
           <div className="flex items-center justify-between border-b border-line px-4 py-3">
-            <div>
-              <span className="text-sm text-ink">Week of {weekLabel(weekStart)}</span>
-              <span className="ml-2 text-xs text-ink-secondary">
-                Paste Excel Type + Company columns into the first empty row.
-              </span>
+            <div className="flex min-w-0 items-center gap-4">
+              <span className="whitespace-nowrap text-sm text-ink">Week of {weekLabel(weekStart)}</span>
+              <div className="flex items-center gap-2">
+                <div className="flex overflow-hidden rounded-sm border border-line-strong text-xs" role="group" aria-label="Type for the company you add">
+                  {(["E1", "RCE"] as WeeklyOutreachType[]).map((type) => (
+                    <button
+                      key={type}
+                      type="button"
+                      onClick={() => setQuickType(type)}
+                      aria-pressed={quickRow.outreachType === type}
+                      className={`h-8 w-11 ${quickRow.outreachType === type ? "bg-navy text-white" : "bg-white text-ink-secondary hover:bg-surface-3"}`}
+                    >
+                      {type}
+                    </button>
+                  ))}
+                </div>
+                <div className="relative">
+                  <input
+                    ref={(element) => {
+                      if (element) companyInputs.current.set(QUICK_ROW_KEY, element);
+                      else companyInputs.current.delete(QUICK_ROW_KEY);
+                    }}
+                    value={quickRow.accountName}
+                    onChange={(event) => handleCompanyChange(quickRow, event.target.value)}
+                    onKeyDown={handleQuickKeyDown}
+                    onPaste={handleQuickPaste}
+                    disabled={quickRow.saving}
+                    title="Type a Salesforce company or website, or paste rows from Excel. Press / anywhere on the page to jump here."
+                    placeholder="Add a company or website…"
+                    className={`h-8 w-80 rounded-sm border bg-white pl-2.5 pr-14 text-sm placeholder:text-ink-muted focus:outline-none focus:ring-2 ${
+                      quickRow.error ? "border-danger/50 focus:ring-danger/20" : "border-line-strong focus:border-ink focus:ring-surface-4"
+                    }`}
+                  />
+                  <span className="pointer-events-none absolute right-2 top-1.5 text-xs text-ink-muted">
+                    {quickRow.saving ? "Saving…" : quickRow.searching ? "Searching…" : (
+                      <kbd className="rounded border border-line px-1.5 font-sans">/</kbd>
+                    )}
+                  </span>
+                  {quickRow.results.length > 0 ? (
+                    <div className="absolute left-0 top-9 z-40 max-h-64 w-[26rem] overflow-y-auto rounded-md border border-line bg-white shadow-xl">
+                      {quickRow.results.map((account) => (
+                        <button
+                          key={account.accountId}
+                          type="button"
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => void addAccountFromRow(quickRow, account)}
+                          className="block w-full border-b border-line px-3 py-2 text-left last:border-0 hover:bg-surface-3"
+                        >
+                          <span className="font-medium text-ink">{account.accountName}</span>
+                          {account.website ? <span className="ml-2 text-xs text-ink-secondary">{account.website}</span> : null}
+                        </button>
+                      ))}
+                    </div>
+                  ) : quickRow.error ? (
+                    <div className="absolute left-0 top-9 z-30 whitespace-nowrap rounded-sm border border-danger/30 bg-danger-soft px-2 py-1 text-xs text-danger">
+                      {quickRow.error}
+                    </div>
+                  ) : null}
+                </div>
+              </div>
             </div>
             <div className="flex items-center gap-2 text-xs text-ink-secondary">
               <span className={`h-2 w-2 rounded-full ${refreshing ? "bg-warn" : "bg-ok"}`} />
@@ -2389,7 +2511,7 @@ export default function WeeklyOutreachPage() {
         </div>
 
         <p className="text-xs text-ink-secondary">
-          Entries from Open Tasks and Re-Contact are added to the bottom automatically. The sheet keeps five empty rows after the weekly target and continues expanding beyond 30. On desktop, Shift + Space selects a saved row and Ctrl + - removes it.
+          Add companies from the box at the top (press / to jump there), or paste Excel Type + Company columns into the empty rows. Entries from Open Tasks and Re-Contact are added to the bottom automatically. The sheet keeps five empty rows after the weekly target and continues expanding beyond 30. On desktop, Shift + Space selects a saved row and Ctrl + - removes it.
         </p>
 
         {followUpItem ? (
