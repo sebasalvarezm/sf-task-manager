@@ -1118,7 +1118,7 @@ export default function WeeklyOutreachPage() {
       if (!res.ok) {
         if (data.code === "NOT_TRACKED") {
           setFollowUpNotTracked(true);
-          if (item.rce_manual_link_pending && data.error) setFollowUpError(data.error);
+          if ((item.rce_manual_link_pending || data.wrongThread) && data.error) setFollowUpError(data.error);
           return;
         }
         if (data.code === "OUTLOOK_RECONNECT_REQUIRED") setOutlookReconnectRequired(true);

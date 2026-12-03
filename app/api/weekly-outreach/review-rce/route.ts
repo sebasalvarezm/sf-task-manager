@@ -21,6 +21,7 @@ import {
 } from "@/lib/weekly-outreach";
 import { listAccountContacts, runTakeoverSalesforce, type NewContactInput } from "@/lib/rce-takeover";
 import { findManualSend, linkToManualSend, saveThreadOverride } from "@/lib/rce-manual-send";
+import { isAssistantAddress } from "@/lib/rce-thread-match";
 
 type ReviewAction = "save" | "send" | "dismiss" | "mark_sent" | "contacts" | "recipient";
 
@@ -194,6 +195,16 @@ export async function POST(request: Request) {
       // chain's last message was ours and "reply" addressed it to the sender.
       const identities = await getMailboxIdentities().catch(() => new Set<string>());
       const to = threadInfo.recipients.map((r) => r.email.toLowerCase());
+      if (to.length > 0 && to.every((email) => isAssistantAddress(email))) {
+        return NextResponse.json(
+          {
+            error:
+              "This draft is addressed to a scheduling bot (like bot@blockit.com), not the company. Dismiss and prepare it again, or fix the To line in Outlook, send from there, then mark it sent.",
+            code: "ADDRESSED_TO_BOT",
+          },
+          { status: 409 },
+        );
+      }
       if (to.length === 0 || (identities.size > 0 && to.every((email) => isSelfAddress(email, identities)))) {
         return NextResponse.json(
           {

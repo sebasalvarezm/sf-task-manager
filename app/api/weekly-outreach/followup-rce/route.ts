@@ -22,7 +22,7 @@ import {
   writeWeeklyOutreachSourceMetadata,
   type WeeklyOutreachItem,
 } from "@/lib/weekly-outreach";
-import { findManualSend, linkToManualSend, MANUAL_SEND_WINDOW_DAYS, saveThreadOverride } from "@/lib/rce-manual-send";
+import { findManualSend, linkToManualSend, MANUAL_SEND_WINDOW_DAYS, recheckManualLink, saveThreadOverride } from "@/lib/rce-manual-send";
 
 /**
  * The short second email after a reconnect.
@@ -87,6 +87,31 @@ export async function POST(request: Request) {
       Object.assign(metadata, linked.metadata);
       linkNote = linked.note;
       await saveThreadOverride(item.sf_account_id, lookup.found);
+      await supabase.from("weekly_outreach").update({ source_reference: writeWeeklyOutreachSourceMetadata(metadata) }).eq("id", item.id);
+    }
+  }
+  // Linked before scheduling bots were excluded: make sure the chain is really
+  // this company's. FTM was linked to UAB-Online's and ESdat to PhaseZero's,
+  // because Blockit was CC'd on both (Dec 2026).
+  if (metadata.manualSentAt && metadata.conversationId && !metadata.manualLinkVerified) {
+    const check = await recheckManualLink(item, metadata).catch(() => ({ status: "ok" as const }));
+    if (check.status === "relinked") {
+      const linked = linkToManualSend(metadata, check.found, check.identities);
+      Object.assign(metadata, linked.metadata);
+      linkNote = `Fixed a wrong link (it pointed at ${check.wrongWho}). ${linked.note}`;
+      await saveThreadOverride(item.sf_account_id, check.found);
+      await supabase.from("weekly_outreach").update({ source_reference: writeWeeklyOutreachSourceMetadata(metadata) }).eq("id", item.id);
+    } else if (check.status === "wrong") {
+      return NextResponse.json(
+        {
+          error: `This row was linked to the wrong email (to ${check.wrongWho}), and your email to ${item.account_name} couldn't be found in Sent Items. Send the follow-up from Outlook and mark it manually.`,
+          code: "NOT_TRACKED",
+          wrongThread: true,
+        },
+        { status: 409 },
+      );
+    } else {
+      metadata.manualLinkVerified = true;
       await supabase.from("weekly_outreach").update({ source_reference: writeWeeklyOutreachSourceMetadata(metadata) }).eq("id", item.id);
     }
   }

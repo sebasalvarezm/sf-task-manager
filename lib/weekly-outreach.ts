@@ -109,6 +109,8 @@ export type WeeklyOutreachSourceMetadata = {
   recipients: Array<{ name: string | null; email: string }>;
   /** Seb marked the reconnect sent by hand (sent from Outlook). Its chain is found in Sent Items (lib/rce-manual-send.ts). */
   manualSentAt?: string | null;
+  /** The hand-sent email was matched to the company itself (not via a CC'd scheduling bot). */
+  manualLinkVerified?: boolean;
 };
 
 export function readWeeklyOutreachSourceMetadata(
@@ -156,6 +158,7 @@ export function readWeeklyOutreachSourceMetadata(
         conversationId: parsed.conversationId ?? null,
         recipients: Array.isArray(parsed.recipients) ? parsed.recipients : [],
         manualSentAt: parsed.manualSentAt ?? null,
+        manualLinkVerified: parsed.manualLinkVerified === true,
       };
     }
   } catch {

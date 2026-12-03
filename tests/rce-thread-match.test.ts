@@ -109,3 +109,30 @@ describe("never replies to a Valstone colleague", () => {
     expect(isInternalAddress("someone@gmail.com", "x@gmail.com")).toBe(false);
   });
 });
+
+describe("scheduling bots on a thread (FTM, Dec 2026)", () => {
+  it("replies to the company, not to Blockit posting in the same chain", () => {
+    const emails = [
+      msg({ id: "ftm-1", subject: "Bistango Nov 11: Valstone", toEmails: ["ashkan.shamili@ftm.cloud"], sentDateTime: daysAgo(40) }),
+      msg({ id: "ftm-2", subject: "RE: Bistango Nov 11: Valstone", fromEmail: "ashkan.shamili@ftm.cloud", fromName: "Ashkan Shamili", toEmails: [me, "bot@blockit.com"], sentDateTime: daysAgo(35) }),
+      msg({ id: "ftm-3", subject: "RE: Bistango Nov 11: Valstone", fromEmail: "bot@blockit.com", fromName: "Blockit", toEmails: [me, "ashkan.shamili@ftm.cloud"], sentDateTime: daysAgo(34) }),
+    ];
+    const match = matchRceReplyThread(emails, "FTM", "ftm.cloud", me);
+    expect(match.replyTarget?.id).toBe("ftm-2");
+    expect(match.replyTarget?.fromName).toBe("Ashkan Shamili");
+  });
+
+  it("skips a chain where the bot is the only one who wrote back", () => {
+    const emails = [
+      msg({ id: "es-1", subject: "ESdat & Valstone", toEmails: ["bot@blockit.com"], sentDateTime: daysAgo(80) }),
+      msg({ id: "es-2", subject: "RE: ESdat & Valstone", fromEmail: "bot@blockit.com", toEmails: [me], sentDateTime: daysAgo(79) }),
+    ];
+    expect(matchRceReplyThread(emails, "ESdat", "esdat.net", me).replyTarget).toBeNull();
+  });
+
+  it("knows which addresses are scheduling bots or system senders", async () => {
+    const { isAssistantAddress } = await import("../lib/rce-thread-match");
+    for (const a of ["bot@blockit.com", "someone@calendly.com", "no-reply@acme.com", "noreply@acme.com", "notifications@acme.com", "mailer-daemon@acme.com"]) expect(isAssistantAddress(a)).toBe(true);
+    for (const a of ["ashkan.shamili@ftm.cloud", "replies@acme.com", "nora@acme.com", ""]) expect(isAssistantAddress(a)).toBe(false);
+  });
+});

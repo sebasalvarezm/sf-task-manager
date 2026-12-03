@@ -41,6 +41,28 @@ const RECENCY_HORIZON_DAYS = 730;
 const CONFIDENCE_FLOOR = 40;
 
 /**
+ * Scheduling assistants and automated senders. Blockit (bot@blockit.com) is
+ * CC'd on Seb's threads and posts into them, so it was often the latest
+ * "outside" message in a chain: the reconnect for FTM and ESdat was addressed
+ * to the bot ("Hi Blockit,"), Nov 2026. They are never the company.
+ */
+const ASSISTANT_DOMAINS = ["blockit.com", "calendly.com", "x.ai", "clara.com", "claralabs.com", "reclaim.ai", "cal.com", "motion.com", "usemotion.com", "vimcal.com", "scheduler.ai"];
+const SYSTEM_LOCAL_PARTS = /^(no-?reply|do-?not-?reply|donotreply|notifications?|mailer-daemon|postmaster|calendar-notification|bounce[s]?)([+.-].*)?$/i;
+
+export function isAssistantAddress(email: string | null | undefined): boolean {
+  const address = (email ?? "").trim().toLowerCase();
+  const [local = "", host = ""] = address.split("@");
+  if (!host) return false;
+  if (ASSISTANT_DOMAINS.some((d) => host === d || host.endsWith(`.${d}`))) return true;
+  return SYSTEM_LOCAL_PARTS.test(local);
+}
+
+/** True when the subject names the company (same rule the thread picker uses). */
+export function subjectNamesCompany(subject: string | null | undefined, accountName: string): boolean {
+  return mentionsCompany(subject ?? "", distinctiveNameTokens(accountName));
+}
+
+/**
  * Out-of-office and other automatic replies are not a conversation. Replying
  * into one lands the reconnect under a two-year-old "I'm away until Tuesday",
  * addressed to whoever's autoresponder fired, so they never count as targets.
@@ -175,14 +197,14 @@ export function matchRceReplyThread(
     // replied to. A colleague forwarding the chain (Alexis passing on
     // AssessTech's cancellation) is not someone to send a reconnect to.
     const received = messages
-      .filter((message) => message.fromEmail && message.fromEmail !== mailbox && !isInternalAddress(message.fromEmail, mailbox) && !isAutomaticReply(message))
+      .filter((message) => message.fromEmail && message.fromEmail !== mailbox && !isInternalAddress(message.fromEmail, mailbox) && !isAssistantAddress(message.fromEmail) && !isAutomaticReply(message))
       .sort((a, b) => new Date(a.sentDateTime).getTime() - new Date(b.sentDateTime).getTime());
     const target = received[received.length - 1];
     if (!target) continue;
 
     const participants = messages
       .flatMap((message) => [message.fromEmail, ...message.toEmails])
-      .filter((address) => address && !isInternalAddress(address, mailbox));
+      .filter((address) => address && !isInternalAddress(address, mailbox) && !isAssistantAddress(address));
     const contactParticipant = participants.find((address) => address && contactEmails.has(address.toLowerCase()));
     const domainParticipant = useDomain
       ? participants.find((address) => address && domainOf(address).endsWith(domain))
