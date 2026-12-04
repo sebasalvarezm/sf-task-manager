@@ -598,6 +598,73 @@ export async function scrapeWithJina(
   return collected.join("\n\n").slice(0, maxTotalChars);
 }
 
+/** How a company's site was read for a sourcing run. */
+export type SiteRead = {
+  text: string;
+  source: "live" | "archive";
+  /** Wayback timestamp (YYYYMMDDhhmmss) of the copy used, when it was archived. */
+  archivedAt: string | null;
+  archiveUrl: string | null;
+};
+
+/** Archived copies older than this may describe a business that has since changed. */
+export const ARCHIVE_FALLBACK_MAX_AGE_YEARS = 3;
+
+export { archiveMonthLabel } from "./archive-label";
+
+/**
+ * The newest archived copy of a company's homepage from the last few years.
+ * Used when the live site can't be read from the server: some sites block
+ * cloud servers while the Wayback Machine's copy reads fine (seen Dec 2026).
+ * Same snapshot reader as the history step, cache included.
+ */
+export async function readArchivedHomepage(
+  url: string,
+  deadlineAt?: number,
+  now = new Date(),
+): Promise<{ text: string; timestamp: string; url: string } | null> {
+  const parsed = new URL(url.startsWith("http") ? url : `https://${url}`);
+  const domain = parsed.hostname.replace(/^www\./, "");
+  const stem = domain.split(".")[0].toLowerCase();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const today = `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}`;
+  const oldest = `${now.getUTCFullYear() - ARCHIVE_FALLBACK_MAX_AGE_YEARS}${today.slice(4)}`;
+
+  // The snapshot closest to today is the newest one. The yearly list is the
+  // backup when that lookup fails or the newest copy is unusable.
+  const candidates: WaybackCandidate[] = [];
+  const latest = await getWaybackFallbackSnapshot(domain, Number(today)).catch(() => null);
+  if (latest) candidates.push(latest);
+  const yearly = await getWaybackCandidates(domain, oldest.slice(0, 4), today.slice(0, 4), 20000).catch(() => null);
+  for (const c of [...(yearly?.candidates ?? [])].sort((a, b) => b.timestamp.localeCompare(a.timestamp))) {
+    if (!candidates.some((x) => x.timestamp === c.timestamp)) candidates.push(c);
+  }
+
+  let tries = 0;
+  for (const candidate of candidates) {
+    if (candidate.timestamp < oldest) continue;
+    if (tries >= 3 || (deadlineAt && Date.now() > deadlineAt)) break;
+    tries++;
+    const snapshot = await fetchWaybackSnapshot(candidate.url, stem, deadlineAt).catch(() => null);
+    if (snapshot?.text && snapshot.text.length >= 300) {
+      return { text: snapshot.text, timestamp: candidate.timestamp, url: candidate.url };
+    }
+  }
+  return null;
+}
+
+/**
+ * Read a company's site for sourcing: the live site first, then its newest
+ * archived copy if the live one can't be read. Never throws.
+ */
+export async function readCompanySite(url: string, opts: { deadlineAt?: number; now?: Date } = {}): Promise<SiteRead> {
+  const live = (await scrapeWithJina(url).catch(() => "")) ?? "";
+  if (live.length >= 100) return { text: live, source: "live", archivedAt: null, archiveUrl: null };
+  const archived = await readArchivedHomepage(url, opts.deadlineAt, opts.now).catch(() => null);
+  if (archived) return { text: archived.text, source: "archive", archivedAt: archived.timestamp, archiveUrl: archived.url };
+  return { text: live, source: "live", archivedAt: null, archiveUrl: null };
+}
+
 /** Check if page text looks like a domain parking / placeholder page. */
 export function isParkedPage(text: string): boolean {
   const lower = text.toLowerCase();

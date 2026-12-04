@@ -20,6 +20,7 @@ import { Alert } from "@/app/components/ui/Alert";
 import { Spinner } from "@/app/components/ui/Spinner";
 import { Badge } from "@/app/components/ui/Badge";
 import { useJobs, type Job, useJobResult } from "@/app/hooks/useJobs";
+import { archiveMonthLabel } from "@/lib/archive-label";
 
 // ───────── Types matching SourcingResult from lib/jobs/sourcing-runner.ts ─────────
 
@@ -53,6 +54,8 @@ type SourcingResult = {
   wbLabel: string;
   waybackStatus?: WaybackStatus | null;
   waybackHttpStatus?: number | null;
+  siteSource?: "live" | "archive";
+  siteArchivedAt?: string | null;
   oldProducts: string[];
   discontinued: string | null;
   discontinuedNote: string | null;
@@ -1161,6 +1164,13 @@ function SourcingResultDisplay({
           </div>
         </div>
       </div>
+
+      {result.siteSource === "archive" && result.siteArchivedAt && (
+        <Alert variant="warn" title="Read from an archived copy">
+          The live site couldn&apos;t be read (it may block automated readers), so this used its archived copy from{" "}
+          {archiveMonthLabel(result.siteArchivedAt)}. Worth a quick look at the live site before sending.
+        </Alert>
+      )}
 
       {result.portfolioMatch.warning && (
         <Alert variant="warn" title="Portfolio group needs review">

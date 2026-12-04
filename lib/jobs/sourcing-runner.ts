@@ -2,6 +2,8 @@ import Anthropic from "@anthropic-ai/sdk";
 import { trackedCreate } from "@/lib/model-cost";
 import { getAnthropicClient, MODELS } from "@/lib/anthropic";
 import {
+  archiveMonthLabel,
+  readCompanySite,
   scrapeWithJina,
   isParkedPage,
   extractProducts,
@@ -65,6 +67,12 @@ export type SourcingResult = {
   waybackStatus: WaybackStatus | null;
   /** HTTP status behind a snapshot transport failure, so the UI can name it. */
   waybackHttpStatus?: number | null;
+  /**
+   * "archive" when the live site couldn't be read and the run used the newest
+   * archived copy instead; siteArchivedAt is that copy's Wayback timestamp.
+   */
+  siteSource?: "live" | "archive";
+  siteArchivedAt?: string | null;
   oldProducts: string[];
   discontinued: string | null;
   discontinuedNote: string | null;
@@ -105,7 +113,8 @@ export async function runFastSourcingClassification(
     throw new Error("AI service not configured (missing ANTHROPIC_API_KEY)");
   }
   const normalized = url.startsWith("http") ? url : `https://${url}`;
-  const currentText = await scrapeWithJina(normalized);
+  // Capped so one slow archive lookup can't stall a bulk batch.
+  const { text: currentText } = await readCompanySite(normalized, { deadlineAt: Date.now() + 90_000 });
   if (!currentText || currentText.length < 100) {
     throw new Error("Could not extract enough website text for classification");
   }
@@ -145,8 +154,11 @@ export async function rerunHookResearch(
 
   // The stored currentText is truncated to 500 chars before it is written to
   // the database, so re-scrape rather than research against a fragment.
-  const currentText = (await scrapeWithJina(normalized)) ?? "";
-  if (currentText) {
+  const site = await readCompanySite(normalized, { deadlineAt });
+  const currentText = site.text;
+  if (currentText && site.source === "archive" && site.archivedAt) {
+    logs.push(`The live site couldn't be read, so this used its archived copy from ${archiveMonthLabel(site.archivedAt)}.`);
+  } else if (currentText) {
     logs.push("Re-read the company website.");
   } else {
     logs.push("Could not re-read the website — researching from public sources only.");
@@ -422,7 +434,7 @@ export async function reclassifySourcingResult(
   }
   const normalized = stored.url.startsWith("http") ? stored.url : `https://${stored.url}`;
   // The stored website text is a 500-character stub; the paragraph needs the real page.
-  const currentText = (await scrapeWithJina(normalized).catch(() => null)) ?? stored.currentText ?? "";
+  const currentText = (await readCompanySite(normalized)).text || stored.currentText || "";
   const logs: string[] = [];
   const outreachParagraph = await generateOutreach(anthropic, normalized, currentText, stored.products ?? [], match.group, logs);
   const prepackagedEmail = buildPrepackagedEmail({
@@ -488,11 +500,15 @@ export async function runFullSourcing(input: {
   // ───────── Stage 1: Scrape current site ─────────
   onProgress?.("scrape", 5);
   logs.push("Scraping current website...");
-  const currentText = await scrapeWithJina(normalized);
+  const site = await readCompanySite(normalized, { deadlineAt: runDeadlineAt });
+  const currentText = site.text;
   if (!currentText || currentText.length < 100) {
     throw new Error(
-      "Could not extract any text from this site. It may require a login, block scrapers, or be JavaScript-only.",
+      "Could not read this site, and there's no usable archived copy from the last 3 years either. It may require a login, block automated readers, or be JavaScript-only.",
     );
+  }
+  if (site.source === "archive" && site.archivedAt) {
+    logs.push(`The live site couldn't be read (it may block automated readers), so this run used its archived copy from ${archiveMonthLabel(site.archivedAt)}.`);
   }
   if (isParkedPage(currentText)) {
     throw new Error("This domain appears to be parked or a placeholder page.");
@@ -1100,6 +1116,8 @@ export async function runFullSourcing(input: {
     wbLabel,
     waybackStatus,
     waybackHttpStatus,
+    siteSource: site.source,
+    siteArchivedAt: site.archivedAt,
     oldProducts,
     discontinued,
     discontinuedNote,
