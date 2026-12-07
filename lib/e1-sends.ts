@@ -141,8 +141,11 @@ export async function saveSendSettings(patch: Partial<SendSettings>): Promise<Se
  * is told this, but older rows still carry such flags, so they are dropped
  * here as well.
  */
-export function isSelfInflictedFlag(flag: Pick<ReviewFlag, "kind" | "message">, templateText?: string): boolean {
+export function isSelfInflictedFlag(flag: Pick<ReviewFlag, "kind" | "message">, templateText?: string, body?: string | null): boolean {
   const m = flag.message.toLowerCase();
+  // "Best, Seb appears twice": the reviewer used to be shown an extra sign-off
+  // under the template's own. Only a body that really signs off twice keeps it.
+  if (isDuplicateSignoffFlag(m) && (body == null || signoffCount(body) <= 1)) return true;
   if (/\b(no|missing|without|lacks?)\b[^.]*\b(greeting|salutation|recipient('s)? name|sign-?off|signature|closing)\b/.test(m)) return true;
   if (/\bopens? (straight|directly|abruptly) (into|with)\b/.test(m)) return true;
   if (/restaurant|subject names/.test(m) && /\bbody\b/.test(m) && /(only says|doesn't name|does not name|not named|never names|unexplained|generic)/.test(m)) return true;
@@ -154,9 +157,20 @@ export function isSelfInflictedFlag(flag: Pick<ReviewFlag, "kind" | "message">, 
   return false;
 }
 
+const SIGNOFF_LINE = /^\s*(best|best regards|kind regards|regards|thank you|thanks|cheers|have a great weekend)[,!.]?\s*$/gim;
+
+/** How many sign-off lines ("Best,", "Thank you,") the body itself contains. */
+export function signoffCount(body: string): number {
+  return (body.match(SIGNOFF_LINE) ?? []).length;
+}
+
+function isDuplicateSignoffFlag(message: string): boolean {
+  return /\b(twice|two|duplicate[ds]?|repeated|double[ds]?)\b/.test(message) && /\b(sign-?off|signature|closing|best,|best seb)\b/.test(message);
+}
+
 /** Drops self-inflicted model flags from a stored row; a row left with none reads as clean. */
 export function withoutSelfFlags(send: E1Send): E1Send {
-  const flags = (send.review_flags ?? []).filter((f) => !isSelfInflictedFlag(f));
+  const flags = (send.review_flags ?? []).filter((f) => !isSelfInflictedFlag(f, undefined, send.body));
   if (flags.length === (send.review_flags ?? []).length) return send;
   return { ...send, review_flags: flags, status: send.status === "review" && flags.length === 0 ? "ready" : send.status };
 }
@@ -810,7 +824,7 @@ export async function rehookSend(id: string): Promise<E1Send> {
 
 const REVIEW_SYSTEM = `You check a cold outreach email before a human reviews it. You never rewrite it. You return only problems, each as one short plain sentence a reader can act on. Be strict about facts and spelling, relaxed about style.
 
-How the email is built, so you never flag it: the greeting ("Hi <first name>,") and the signature are added automatically when it is sent, and are shown to you as they will go out. The restaurant is named only in the subject; the body deliberately says "a good restaurant nearby" or similar without naming it. Only the opening sentence about the company, the town and week, the subject's restaurant and the company name change per email; every other sentence is Seb's fixed template wording ("Please let me know if available" included), so never flag its style or grammar.
+How the email is built, so you never flag it: the greeting ("Hi <first name>,") is added automatically and is shown to you. The body ends with Seb's own sign-off ("Best," then his name); his signature block (name, company, address) is added below it when it is sent and is not shown to you. The restaurant is named only in the subject; the body deliberately says "a good restaurant nearby" or similar without naming it. Only the opening sentence about the company, the town and week, the subject's restaurant and the company name change per email; every other sentence is Seb's fixed template wording ("Please let me know if available" included), so never flag its style or grammar.
 
 Check:
 1. spelling: misspellings, doubled words, broken merge fields like {{first_name}} left in, a stray placeholder such as (INSERT ...) or [INSERT ...], a missing word.
@@ -836,8 +850,10 @@ export async function reviewDraft(send: E1Send): Promise<ReviewFlag[]> {
     "",
     `Subject: ${send.subject ?? ""}`,
     "",
-    "Email, exactly as it will be sent (greeting and sign-off added automatically):",
-    `${withGreeting(send.body, send.contact_first_name)}\n\nBest,\nSeb`,
+    "Email, exactly as it will be sent (greeting added automatically; Seb's signature block goes below it):",
+    // No extra "Best, Seb" here: the template already signs off, and adding
+    // one made every email look like it had a duplicate sign-off (Dec 2026).
+    withGreeting(send.body, send.contact_first_name),
   ].join("\n");
   const res = await trackedCreate(client, "send_review", {
     model: MODELS.drafting,
@@ -849,7 +865,7 @@ export async function reviewDraft(send: E1Send): Promise<ReviewFlag[]> {
   try {
     const arr = JSON.parse(text.match(/\[[\s\S]*\]/)?.[0] ?? "[]") as Array<Partial<ReviewFlag>>;
     return arr
-      .filter((f) => f && typeof f.message === "string" && !isSelfInflictedFlag({ kind: (f.kind ?? "other") as ReviewFlag["kind"], message: String(f.message) }))
+      .filter((f) => f && typeof f.message === "string" && !isSelfInflictedFlag({ kind: (f.kind ?? "other") as ReviewFlag["kind"], message: String(f.message) }, undefined, send.body))
       .map((f) => ({
         kind: (["spelling", "town", "restaurant", "hook", "other"] as const).includes(f.kind as never) ? (f.kind as ReviewFlag["kind"]) : "other",
         severity: (f.severity === "red" ? "red" : "yellow") as ReviewFlag["severity"],
