@@ -355,6 +355,21 @@ function OutreachInner() {
     void load();
   }, [load]);
 
+  // The pool is a copy of Salesforce from the last rebuild. When that copy is
+  // over 12 hours old, rebuild it once on opening (Salesforce reads only, no
+  // paid checks), so "last contacted" and the 60-day rule stay current.
+  const autoRefreshed = useRef(false);
+  useEffect(() => {
+    if (autoRefreshed.current || loading || refreshing || items.length === 0) return;
+    const newest = items.reduce((max, r) => (r.refreshed_at > max ? r.refreshed_at : max), "");
+    if (newest && Date.now() - new Date(newest).getTime() > 12 * 60 * 60 * 1000) {
+      autoRefreshed.current = true;
+      void refresh();
+    }
+    // refresh is a plain function redefined each render; the ref keeps this to one run.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, loading, refreshing]);
+
   useEffect(() => {
     if (!screen.running) return;
     const id = window.setInterval(async () => {

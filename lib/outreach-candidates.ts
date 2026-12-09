@@ -15,6 +15,7 @@ import {
   type RuleVerdict,
 } from "./outreach-rules";
 import { addAccountToWeeklyOutreach, type WeeklyOutreachItem } from "./weekly-outreach";
+import { loadAppTouches, overlayAppTouches } from "./outreach-app-touches";
 
 /**
  * Outreach candidates: the accounts Seb used to pull from the "GOGOGO"
@@ -441,7 +442,11 @@ export async function listCandidates(): Promise<CandidateRow[]> {
     }
     if (rows.length < page) break;
   }
-  return out;
+  // The pool only knows what Salesforce knew at the last rebuild; hold back
+  // anything the app itself sent or queued since (lib/outreach-app-touches.ts).
+  const settings = await getCandidateSettings();
+  const today = toDateKey(new Date());
+  return overlayAppTouches(out, await loadAppTouches(today, settings.inFlightDays), today, settings.inFlightDays);
 }
 
 export async function skipCandidate(accountId: string, reason: string | null): Promise<CandidateRow> {

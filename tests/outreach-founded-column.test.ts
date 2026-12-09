@@ -38,8 +38,10 @@ describe("founded column", () => {
     selects.length = 0;
     const [r] = await listCandidates();
     expect(r).toMatchObject({ founded: null, send_count: 2, account_name: "Acme" });
-    expect(selects).toHaveLength(2);
-    expect(selects[1]).not.toMatch(/founded/);
+    // Only the pool reads count; the list also reads settings and recent sends.
+    const poolReads = selects.filter((c) => c.includes("rule_status"));
+    expect(poolReads).toHaveLength(2);
+    expect(poolReads[1]).not.toMatch(/founded/);
   });
   it("recognises the missing-column error and nothing else", () => {
     expect(isMissingFounded("column outreach_candidates.founded does not exist")).toBe(true);
