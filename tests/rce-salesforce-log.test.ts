@@ -87,6 +87,18 @@ describe("logging a plain RCE", () => {
   });
 });
 
+describe("catching up an older send", () => {
+  it("dates the completed RCE on the send day and the follow-up on the chosen day", async () => {
+    await runRceSalesforce({ ...base, takeOwnership: false, completedOn: "2026-11-25", followUpOn: "2026-12-11" });
+    const tasks = calls.filter((c) => c.path === "sobjects/Task");
+    expect(tasks.map((t) => [t.payload.Status, t.payload.ActivityDate])).toEqual([["Completed", "2026-11-25"], ["Open", "2026-12-11"]]);
+  });
+  it("only opens the follow-up when the completed RCE is already there", async () => {
+    await runRceSalesforce({ ...base, takeOwnership: false, skipCompleted: true, followUpOn: "2026-12-11" });
+    expect(calls.filter((c) => c.path === "sobjects/Task").map((t) => t.payload.Status)).toEqual(["Open"]);
+  });
+});
+
 describe("takeovers are unchanged", () => {
   it("still moves the account and contact to Seb", async () => {
     await runRceSalesforce({ ...base });

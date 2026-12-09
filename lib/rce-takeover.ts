@@ -79,6 +79,12 @@ export async function runRceSalesforce(params: {
   fromOpenTask?: boolean;
   /** Takeovers move the account and contact to Seb. A plain RCE leaves owners alone. Default true. */
   takeOwnership?: boolean;
+  /** yyyy-MM-dd the email went out (default today). Used when catching up an older send. */
+  completedOn?: string;
+  /** yyyy-MM-dd for the open follow-up (default seven days from today). */
+  followUpOn?: string;
+  /** A completed RCE for this send is already in Salesforce, so only the follow-up is checked. */
+  skipCompleted?: boolean;
 }): Promise<{
   notes: string[];
   contactId: string | null;
@@ -138,14 +144,15 @@ export async function runRceSalesforce(params: {
 
     if (params.fromOpenTask) return { notes, contactId, tasksLogged: false, completedLogged, followUpDate, hadOpenTask };
     // Belt and braces for any other path: an open task of Seb's already on
-    // the account is his follow-up, so a second one is not opened.
+    // the account is his follow-up, so a second one is not opened. AccountId
+    // (not WhatId) also catches tasks filed on the account's contacts.
     const openTasks = await sfQuery<{ Id: string }>(
-      `SELECT Id FROM Task WHERE WhatId = '${accountId}' AND OwnerId = '${me}' AND IsClosed = false LIMIT 1`,
+      `SELECT Id FROM Task WHERE AccountId = '${accountId}' AND OwnerId = '${me}' AND IsClosed = false LIMIT 1`,
     ).catch(() => [] as Array<{ Id: string }>);
     hadOpenTask = openTasks.length > 0;
 
-    const today = format(new Date(), "yyyy-MM-dd");
-    const completed = await write("sobjects/Task", "POST", {
+    const today = params.completedOn ?? format(new Date(), "yyyy-MM-dd");
+    const completed = params.skipCompleted ? null : await write("sobjects/Task", "POST", {
       Subject: params.subject,
       Type: "Email",
       Subject_Type__c: "RCE1",
@@ -156,9 +163,9 @@ export async function runRceSalesforce(params: {
       OwnerId: me,
       Description: params.body.slice(0, 30000),
     }, "Logging the completed RCE");
-    completedLogged = completed !== null;
+    completedLogged = params.skipCompleted ? true : completed !== null;
     if (!hadOpenTask) {
-      const due = format(addDays(new Date(), 7), "yyyy-MM-dd");
+      const due = params.followUpOn ?? format(addDays(new Date(), 7), "yyyy-MM-dd");
       const opened = await write("sobjects/Task", "POST", {
         Subject: params.subject,
         Subject_Type__c: "RCE1",
