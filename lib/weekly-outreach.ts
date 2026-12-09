@@ -111,6 +111,8 @@ export type WeeklyOutreachSourceMetadata = {
   manualSentAt?: string | null;
   /** The hand-sent email was matched to the company itself (not via a CC'd scheduling bot). */
   manualLinkVerified?: boolean;
+  /** A non-takeover RCE's completed task and 7-day follow-up were logged in Salesforce. */
+  salesforceLoggedAt?: string | null;
 };
 
 export function readWeeklyOutreachSourceMetadata(
@@ -159,6 +161,7 @@ export function readWeeklyOutreachSourceMetadata(
         recipients: Array.isArray(parsed.recipients) ? parsed.recipients : [],
         manualSentAt: parsed.manualSentAt ?? null,
         manualLinkVerified: parsed.manualLinkVerified === true,
+        salesforceLoggedAt: parsed.salesforceLoggedAt ?? null,
       };
     }
   } catch {
@@ -195,7 +198,8 @@ export function writeWeeklyOutreachSourceMetadata(
     !metadata.takeover &&
     !metadata.rceFirstSentAt &&
     !metadata.conversationId &&
-    !metadata.manualSentAt
+    !metadata.manualSentAt &&
+    !metadata.salesforceLoggedAt
   ) {
     return metadata.originalReference;
   }

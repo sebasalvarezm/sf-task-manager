@@ -1,14 +1,14 @@
 /**
- * Salesforce bookkeeping for a takeover reconnect (an account a colleague
- * worked, now emailed by Seb for the first time). A normal RCE starts from an
- * open task on the Tasks page, which already completes it and opens the next
- * one. A takeover has no such task, so on send this does it here:
- *   1. account (and the emailed contact) owned by Seb,
+ * Salesforce bookkeeping when a reconnect (RCE) goes out from Weekly Outreach.
+ * An RCE that started from an open task on the Tasks page needs none: that
+ * page already completed the task and opened the next one. Every other RCE
+ * (typed in by hand, a takeover of a colleague's account) has no such task,
+ * so on send this does it here:
+ *   1. takeovers only: account (and the emailed contact) owned by Seb,
  *   2. a completed RCE1 task dated today,
  *   3. an open RCE1 task seven days out, so it shows in his open tasks.
- * Steps 2 and 3 are skipped when the row came from an open task (the Tasks
- * page already rolled it), and step 3 when Seb already has an open task on
- * the account.
+ * Steps 2 and 3 are skipped when the row came from an open task, and step 3
+ * when Seb already has an open task on the account.
  * Never throws: the email has already gone, so problems come back as notes.
  */
 import { addDays, format } from "date-fns";
@@ -36,7 +36,35 @@ async function findContactByEmail(accountId: string, email: string): Promise<str
   return rows[0]?.Id ?? null;
 }
 
-export async function runTakeoverSalesforce(params: {
+/**
+ * What Salesforce work a sent RCE row still needs.
+ *   "takeover": move ownership, and log the tasks unless it came from Open Tasks.
+ *   "log": log the completed RCE and the 7-day follow-up only.
+ *   "none": the Tasks page already did it, or this row was logged before.
+ * Before Dec 2026 only takeovers were logged, so an RCE typed in by hand
+ * (Raptor Integration) went out with nothing in Salesforce.
+ */
+export function rceSalesforcePlan(
+  source: string,
+  metadata: { takeover: { salesforceDoneAt?: string | null } | null; salesforceLoggedAt?: string | null },
+): "takeover" | "log" | "none" {
+  if (metadata.takeover) return metadata.takeover.salesforceDoneAt ? "none" : "takeover";
+  if (source === "tasks" || metadata.salesforceLoggedAt) return "none";
+  return "log";
+}
+
+/** One line for the page after sending, e.g. "Salesforce: RCE logged, follow-up task Wed Dec 16." */
+export function rceSalesforceSummary(result: { tasksLogged: boolean; completedLogged: boolean; followUpDate: string | null; hadOpenTask: boolean }): string | null {
+  if (!result.tasksLogged || !result.completedLogged) return null;
+  if (result.followUpDate) {
+    const day = format(new Date(`${result.followUpDate}T12:00:00`), "EEE MMM d");
+    return `Salesforce: RCE logged as completed, follow-up task opened for ${day}.`;
+  }
+  if (result.hadOpenTask) return "Salesforce: RCE logged as completed. You already had an open task on this account, so no new one was opened.";
+  return "Salesforce: RCE logged as completed.";
+}
+
+export async function runRceSalesforce(params: {
   accountId: string;
   contactId: string | null;
   newContact: NewContactInput | null;
@@ -49,12 +77,35 @@ export async function runTakeoverSalesforce(params: {
    * both (FunnelCloud, Oct 2026), so only the ownership moves run.
    */
   fromOpenTask?: boolean;
-}): Promise<{ notes: string[]; contactId: string | null; tasksLogged: boolean }> {
+  /** Takeovers move the account and contact to Seb. A plain RCE leaves owners alone. Default true. */
+  takeOwnership?: boolean;
+}): Promise<{
+  notes: string[];
+  contactId: string | null;
+  tasksLogged: boolean;
+  completedLogged: boolean;
+  /** yyyy-MM-dd of the follow-up task opened, or null when none was. */
+  followUpDate: string | null;
+  hadOpenTask: boolean;
+}> {
   const notes: string[] = [];
   let contactId = params.contactId;
+  let completedLogged = false;
+  let followUpDate: string | null = null;
+  let hadOpenTask = false;
+  const takeOwnership = params.takeOwnership !== false;
   try {
     const credentials = await getValidCredentials();
-    if (!credentials) return { notes: ["Salesforce not connected: owner and tasks not updated."], contactId, tasksLogged: false };
+    if (!credentials) {
+      return {
+        notes: [takeOwnership ? "Salesforce not connected: owner and tasks not updated." : "Salesforce not connected: the RCE and its follow-up task were not logged."],
+        contactId,
+        tasksLogged: false,
+        completedLogged,
+        followUpDate,
+        hadOpenTask,
+      };
+    }
     const me = credentials.salesforce_user_id;
     const accountId = assertSalesforceId(params.accountId, "account id");
     const write = async (path: string, method: string, payload: object, what: string) => {
@@ -80,18 +131,21 @@ export async function runTakeoverSalesforce(params: {
       contactId = created?.id ?? null;
     }
 
-    await write(`sobjects/Account/${accountId}`, "PATCH", { OwnerId: me }, "Moving the account to you");
-    if (contactId) await write(`sobjects/Contact/${contactId}`, "PATCH", { OwnerId: me }, "Moving the contact to you");
+    if (takeOwnership) {
+      await write(`sobjects/Account/${accountId}`, "PATCH", { OwnerId: me }, "Moving the account to you");
+      if (contactId) await write(`sobjects/Contact/${contactId}`, "PATCH", { OwnerId: me }, "Moving the contact to you");
+    }
 
-    if (params.fromOpenTask) return { notes, contactId, tasksLogged: false };
+    if (params.fromOpenTask) return { notes, contactId, tasksLogged: false, completedLogged, followUpDate, hadOpenTask };
     // Belt and braces for any other path: an open task of Seb's already on
     // the account is his follow-up, so a second one is not opened.
     const openTasks = await sfQuery<{ Id: string }>(
       `SELECT Id FROM Task WHERE WhatId = '${accountId}' AND OwnerId = '${me}' AND IsClosed = false LIMIT 1`,
     ).catch(() => [] as Array<{ Id: string }>);
+    hadOpenTask = openTasks.length > 0;
 
     const today = format(new Date(), "yyyy-MM-dd");
-    await write("sobjects/Task", "POST", {
+    const completed = await write("sobjects/Task", "POST", {
       Subject: params.subject,
       Type: "Email",
       Subject_Type__c: "RCE1",
@@ -102,18 +156,23 @@ export async function runTakeoverSalesforce(params: {
       OwnerId: me,
       Description: params.body.slice(0, 30000),
     }, "Logging the completed RCE");
-    if (openTasks.length === 0) await write("sobjects/Task", "POST", {
-      Subject: params.subject,
-      Subject_Type__c: "RCE1",
-      Status: "Open",
-      Priority: "Normal",
-      ActivityDate: format(addDays(new Date(), 7), "yyyy-MM-dd"),
-      WhatId: accountId,
-      WhoId: contactId ?? undefined,
-      OwnerId: me,
-    }, "Opening the 7-day follow-up task");
+    completedLogged = completed !== null;
+    if (!hadOpenTask) {
+      const due = format(addDays(new Date(), 7), "yyyy-MM-dd");
+      const opened = await write("sobjects/Task", "POST", {
+        Subject: params.subject,
+        Subject_Type__c: "RCE1",
+        Status: "Open",
+        Priority: "Normal",
+        ActivityDate: due,
+        WhatId: accountId,
+        WhoId: contactId ?? undefined,
+        OwnerId: me,
+      }, "Opening the 7-day follow-up task");
+      if (opened !== null) followUpDate = due;
+    }
   } catch (error) {
     notes.push(`Salesforce update failed: ${error instanceof Error ? error.message : String(error)}`);
   }
-  return { notes, contactId, tasksLogged: true };
+  return { notes, contactId, tasksLogged: true, completedLogged, followUpDate, hadOpenTask };
 }

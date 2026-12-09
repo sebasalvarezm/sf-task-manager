@@ -19,7 +19,13 @@ import {
   writeWeeklyOutreachSourceMetadata,
   type WeeklyOutreachItem,
 } from "@/lib/weekly-outreach";
-import { listAccountContacts, runTakeoverSalesforce, type NewContactInput } from "@/lib/rce-takeover";
+import {
+  listAccountContacts,
+  rceSalesforcePlan,
+  rceSalesforceSummary,
+  runRceSalesforce,
+  type NewContactInput,
+} from "@/lib/rce-takeover";
 import { findManualSend, linkToManualSend, saveThreadOverride } from "@/lib/rce-manual-send";
 import { isAssistantAddress } from "@/lib/rce-thread-match";
 
@@ -55,24 +61,33 @@ export async function POST(request: Request) {
   }
   const metadata = readWeeklyOutreachSourceMetadata(item.source_reference);
 
-  // Takeover only: own the account, log today's RCE, open one for next week.
-  // A normal RCE starts from an open task that the Tasks page already rolls.
-  const takeoverSalesforce = async (sentDraft: string): Promise<string[]> => {
+  // On send, log the RCE in Salesforce: a completed RCE1 today and an open
+  // RCE1 seven days out. Rows from Open Tasks are skipped (the Tasks page
+  // already rolled that task). A takeover also moves the account to Seb.
+  // Before Dec 2026 only takeovers were logged, so an RCE typed in by hand
+  // went out with nothing in Salesforce (Raptor Integration).
+  const logSalesforce = async (sentDraft: string): Promise<{ notes: string[]; summary: string | null }> => {
+    const plan = rceSalesforcePlan(item.source, metadata);
+    if (plan === "none") return { notes: [], summary: null };
     const t = metadata.takeover;
-    if (!t || t.salesforceDoneAt) return [];
-    const email = metadata.recipients[0]?.email ?? t.contactEmail ?? null;
-    const result = await runTakeoverSalesforce({
+    const result = await runRceSalesforce({
       accountId: item.sf_account_id,
-      contactId: t.contactId ?? null,
-      newContact: t.newContact ?? null,
-      email,
+      contactId: t?.contactId ?? null,
+      newContact: t?.newContact ?? null,
+      email: metadata.recipients[0]?.email ?? t?.contactEmail ?? null,
       subject: metadata.replySubject ?? `Valstone / ${item.account_name}`,
       body: sentDraft,
       fromOpenTask: item.source === "tasks",
+      takeOwnership: plan === "takeover",
     });
-    t.contactId = result.contactId;
-    if (result.notes.length === 0) t.salesforceDoneAt = new Date().toISOString();
-    return result.notes;
+    const done = result.notes.length === 0 ? new Date().toISOString() : null;
+    if (t) {
+      t.contactId = result.contactId;
+      if (done) t.salesforceDoneAt = done;
+    } else if (done) {
+      metadata.salesforceLoggedAt = done;
+    }
+    return { notes: result.notes, summary: rceSalesforceSummary(result) };
   };
 
   try {
@@ -116,9 +131,8 @@ export async function POST(request: Request) {
     }
 
     if (body.action === "mark_sent") {
-      // Sent by hand from Outlook: record it, and do the takeover bookkeeping.
+      // Sent by hand from Outlook: record it, and log it in Salesforce.
       const sentDraft = body.draft?.trim() || item.draft || "";
-      const notes = await takeoverSalesforce(sentDraft);
       // Find the email in Sent Items and link the row to its chain, so the
       // follow-up goes where Seb actually wrote (lib/rce-manual-send.ts).
       // Read only; if it is not there yet, the follow-up looks again.
@@ -133,6 +147,8 @@ export async function POST(request: Request) {
       } else {
         linkNote = "Your email isn't in Sent Items yet. The follow-up looks for it again.";
       }
+      // After linking, so the task's contact is whoever the email really went to.
+      const salesforce = await logSalesforce(sentDraft);
       const { data: updated, error: updateError } = await supabase
         .from("weekly_outreach")
         .update({ draft: sentDraft || null, status: "sent", source_reference: writeWeeklyOutreachSourceMetadata(metadata) })
@@ -140,7 +156,12 @@ export async function POST(request: Request) {
         .select("*")
         .single();
       if (updateError) throw new Error(updateError.message);
-      return NextResponse.json({ item: withWeeklyOutreachClientMetadata(updated), salesforceNotes: notes, linkNote });
+      return NextResponse.json({
+        item: withWeeklyOutreachClientMetadata(updated),
+        salesforceNotes: salesforce.notes,
+        salesforceSummary: salesforce.summary,
+        linkNote,
+      });
     }
 
     if (body.action === "dismiss") {
@@ -170,7 +191,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "The reconnect draft is empty" }, { status: 400 });
     }
 
-    let salesforceNotes: string[] = [];
+    let salesforce: { notes: string[]; summary: string | null } = { notes: [], summary: null };
     if (metadata.outlookDraftId) {
       await updateOutlookDraft(metadata.outlookDraftId, draft);
     } else if (body.action === "send") {
@@ -220,7 +241,7 @@ export async function POST(request: Request) {
       await recordFinal("rce", item.id, draft);
       metadata.conversationId = threadInfo.conversationId;
       metadata.recipients = threadInfo.recipients;
-      salesforceNotes = await takeoverSalesforce(draft);
+      salesforce = await logSalesforce(draft);
     }
 
     const { data: updated, error: updateError } = await supabase
@@ -234,7 +255,11 @@ export async function POST(request: Request) {
       .select("*")
       .single();
     if (updateError) throw new Error(updateError.message);
-    return NextResponse.json({ item: withWeeklyOutreachClientMetadata(updated), salesforceNotes });
+    return NextResponse.json({
+      item: withWeeklyOutreachClientMetadata(updated),
+      salesforceNotes: salesforce.notes,
+      salesforceSummary: salesforce.summary,
+    });
   } catch (reviewError) {
     const message = reviewError instanceof Error ? reviewError.message : "Could not review reconnect";
     if (message === "OUTLOOK_RECONNECT_REQUIRED" || message === "MS_NOT_CONNECTED") {

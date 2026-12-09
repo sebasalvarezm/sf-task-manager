@@ -1602,7 +1602,12 @@ export default function WeeklyOutreachPage() {
       setItems((previous) =>
         previous.map((item) => (item.id === reviewingRce.id ? data.item : item)),
       );
-      if (action === "send") reportSalesforceNotes(reviewingRce.account_name, data.salesforceNotes);
+      if (action === "send") {
+        if (typeof data.salesforceSummary === "string" && data.salesforceSummary) {
+          setMessage(`${reviewingRce.account_name} sent. ${data.salesforceSummary}`);
+        }
+        reportSalesforceNotes(reviewingRce.account_name, data.salesforceNotes);
+      }
       if (action === "send") {
         advanceRceReview(next);
       } else {
@@ -1656,7 +1661,8 @@ export default function WeeklyOutreachPage() {
         saved = true;
         setItems((previous) => previous.map((row) => (row.id === sentItem.id ? data.item : row)));
         reportSalesforceNotes(sentItem.account_name, data.salesforceNotes);
-        if (typeof data.linkNote === "string" && data.linkNote) setMessage(`${sentItem.account_name}: ${data.linkNote}`);
+        const parts = [data.linkNote, data.salesforceSummary].filter((part): part is string => typeof part === "string" && part.length > 0);
+        if (parts.length > 0) setMessage(`${sentItem.account_name}: ${parts.join(" ")}`);
       }
       if (!saved) {
         setSheetError(`Couldn't mark ${sentItem.account_name} sent. Try again.`);
