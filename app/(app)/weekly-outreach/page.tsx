@@ -276,6 +276,9 @@ export default function WeeklyOutreachPage() {
   const [visibleViewport, setVisibleViewport] = useState<{ height: number; keyboard: boolean } | null>(null);
   const [outlookReconnectRequired, setOutlookReconnectRequired] = useState(false);
   const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
+  // Rows ticked for a bulk move or remove (desktop table only).
+  const [checkedRows, setCheckedRows] = useState<Set<string>>(new Set());
+  const [bulkBusy, setBulkBusy] = useState<string | null>(null);
   const loadingRef = useRef(false);
   const searchTimers = useRef<Map<string, number>>(new Map());
   const companyInputs = useRef<Map<string, HTMLInputElement>>(new Map());
@@ -317,6 +320,7 @@ export default function WeeklyOutreachPage() {
     setError(null);
     setMessage(null);
     setSelectedRowId(null);
+    setCheckedRows(new Set());
     void load(false);
 
     // Only poll while the tab is actually being looked at. This used to run
@@ -424,6 +428,17 @@ export default function WeeklyOutreachPage() {
     () => (unfinishedFirst ? [...items].sort((a, b) => finishRank(a) - finishRank(b) || a.created_at.localeCompare(b.created_at)) : items),
     [items, unfinishedFirst],
   );
+  const checkedItems = useMemo(() => items.filter((item) => checkedRows.has(item.id)), [items, checkedRows]);
+  const anyChecked = checkedItems.length > 0;
+  const allChecked = items.length > 0 && checkedItems.length === items.length;
+  function toggleChecked(id: string) {
+    setCheckedRows((previous) => {
+      const next = new Set(previous);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
   const goalPercent = Math.min(100, (counts.total / WEEKLY_GOAL) * 100);
   const retryableSourcingJobIds = useMemo(
     () =>
@@ -1035,6 +1050,69 @@ export default function WeeklyOutreachPage() {
         return next;
       });
     }
+  }
+
+  // Bulk actions run one row at a time so the server places each move in
+  // order, and a failure on one row never undoes the others.
+  async function moveCheckedToNextWeek() {
+    const rows = checkedItems.filter((item) => !movingRows.has(item.id));
+    if (rows.length === 0 || bulkBusy) return;
+    setError(null);
+    setMovingRows((previous) => new Set([...previous, ...rows.map((row) => row.id)]));
+    const moved = new Set<string>();
+    const failed: string[] = [];
+    let target: string | null = null;
+    for (const [i, item] of rows.entries()) {
+      setBulkBusy(`Moving ${i + 1} of ${rows.length}…`);
+      try {
+        const res = await fetch("/api/weekly-outreach", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: item.id, moveToNextWeekFrom: item.week_start }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error ?? "move failed");
+        moved.add(item.id);
+        target = typeof data.movedToWeekStart === "string" ? data.movedToWeekStart : target;
+      } catch {
+        failed.push(item.account_name);
+      }
+    }
+    setItems((previous) => previous.filter((row) => !moved.has(row.id)));
+    setCheckedRows((previous) => new Set([...previous].filter((id) => !moved.has(id))));
+    setSelectedRowId((selected) => (selected && moved.has(selected) ? null : selected));
+    setMovingRows((previous) => new Set([...previous].filter((id) => !rows.some((row) => row.id === id))));
+    setBulkBusy(null);
+    if (moved.size > 0) {
+      setMessage(
+        `${moved.size} ${moved.size === 1 ? "company" : "companies"} moved to ${target ? weekLabel(target) : "next week"}. Drafts and prepared information were kept.`,
+      );
+    }
+    if (failed.length > 0) {
+      setError(`Couldn't move ${failed.join(", ")}. Check your connection and try again.`);
+      await load(true);
+    }
+  }
+
+  async function removeChecked() {
+    const rows = checkedItems;
+    if (rows.length === 0 || bulkBusy) return;
+    if (!window.confirm(`Remove ${rows.length} ${rows.length === 1 ? "company" : "companies"} from this week?`)) return;
+    setError(null);
+    const removed = new Set<string>();
+    const failed: string[] = [];
+    for (const [i, item] of rows.entries()) {
+      setBulkBusy(`Removing ${i + 1} of ${rows.length}…`);
+      const res = await fetch(`/api/weekly-outreach?id=${item.id}`, { method: "DELETE" }).catch(() => null);
+      if (res?.ok) removed.add(item.id);
+      else failed.push(item.account_name);
+    }
+    setItems((previous) => previous.filter((row) => !removed.has(row.id)));
+    setCheckedRows((previous) => new Set([...previous].filter((id) => !removed.has(id))));
+    setSelectedRowId((selected) => (selected && removed.has(selected) ? null : selected));
+    setBulkBusy(null);
+    if (removed.size > 0) setMessage(`${removed.size} ${removed.size === 1 ? "company" : "companies"} removed from this week's outreach list.`);
+    if (failed.length > 0) setError(`Couldn't remove ${failed.join(", ")}. Check your connection and try again.`);
   }
 
   const followUpItem = followUpItemId
@@ -2160,10 +2238,21 @@ export default function WeeklyOutreachPage() {
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1580px] border-collapse text-sm">
+            <table className="w-full min-w-[1540px] border-separate border-spacing-0 text-sm">
               <thead className="sticky top-0 z-10 bg-white text-left text-xs font-normal text-ink-secondary">
-                <tr>
-                  <th className="w-10 border-b border-line px-2 py-2 text-center font-normal">#</th>
+                <tr className="group/head">
+                  <th className="w-10 border-b border-line px-2 py-2 text-center font-normal">
+                    <label className="flex cursor-pointer items-center justify-center">
+                      <input
+                        type="checkbox"
+                        checked={allChecked}
+                        onChange={() => setCheckedRows(allChecked ? new Set() : new Set(items.map((item) => item.id)))}
+                        className={`h-4 w-4 rounded-sm border-line-strong accent-ink ${anyChecked ? "" : "hidden group-hover/head:block"}`}
+                        aria-label={allChecked ? "Clear selection" : "Select every row"}
+                      />
+                      <span className={anyChecked ? "hidden" : "group-hover/head:hidden"}>#</span>
+                    </label>
+                  </th>
                   <th className="w-24 border-b border-line px-2 py-2 font-normal">Type</th>
                   <th className="min-w-60 border-b border-line px-2 py-2 font-normal">Company</th>
                   <th className="min-w-40 border-b border-line px-2 py-2 font-normal">Industry</th>
@@ -2175,27 +2264,33 @@ export default function WeeklyOutreachPage() {
                   <th className="w-32 border-b border-line px-2 py-2 font-normal">Status</th>
                   <th className="w-36 border-b border-line px-2 py-2 font-normal">Draft RCE?</th>
                   <th className="min-w-52 border-b border-line px-2 py-2 font-normal">Trip / Notes</th>
-                  <th className="w-32 border-b border-line px-2 py-2 text-center font-normal">Next week</th>
+                  {/* Row actions, pinned to the right edge so they never need a scroll. */}
+                  <th className="sticky right-0 w-40 border-b border-line bg-white p-0" aria-label="Row actions" />
                 </tr>
               </thead>
               <tbody>
                 {orderedItems.map((item, index) => (
                   <tr
                     key={item.id}
-                    aria-selected={selectedRowId === item.id}
-                    className={`h-11 ${
-                      selectedRowId === item.id ? "bg-surface-4" : sentRowTone(item)
+                    aria-selected={selectedRowId === item.id || checkedRows.has(item.id)}
+                    className={`group h-11 ${
+                      selectedRowId === item.id || checkedRows.has(item.id) ? "bg-surface-4" : sentRowTone(item)
                     }`}
                   >
-                    <td className="border-b border-line px-2 text-center text-xs tabular-nums text-ink-muted">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedRowId(item.id)}
-                        className="h-11 w-full focus:outline-none focus:ring-1 focus:ring-inset focus:ring-ink"
-                        aria-label={`Select row ${index + 1}, ${item.account_name}`}
-                      >
-                        {index + 1}
-                      </button>
+                    <td className="border-b border-line p-0 text-center text-xs tabular-nums text-ink-muted">
+                      {/* The row number turns into a tick box on hover, like Ramp; once one row is ticked, all boxes stay. */}
+                      <label className="flex h-11 w-full cursor-pointer items-center justify-center">
+                        <input
+                          type="checkbox"
+                          checked={checkedRows.has(item.id)}
+                          onChange={() => toggleChecked(item.id)}
+                          className={`h-4 w-4 rounded-sm border-line-strong accent-ink ${
+                            anyChecked ? "" : "hidden group-hover:block [@media(hover:none)]:block"
+                          }`}
+                          aria-label={`Select ${item.account_name}`}
+                        />
+                        <span className={anyChecked ? "hidden" : "group-hover:hidden [@media(hover:none)]:hidden"}>{index + 1}</span>
+                      </label>
                     </td>
                     <td className="border-b border-line p-0">
                       <select
@@ -2224,14 +2319,6 @@ export default function WeeklyOutreachPage() {
                           }}
                           className="h-11 min-w-0 flex-1 border-0 bg-transparent px-2 font-medium text-ink focus:outline-none focus:ring-1 focus:ring-inset focus:ring-ink"
                         />
-                        <button
-                          type="button"
-                          onClick={() => void removeRow(item)}
-                          className="h-11 shrink-0 border-l border-line px-2 text-xs text-danger hover:bg-surface-3"
-                          aria-label={`Remove ${item.account_name} from this week`}
-                        >
-                          Remove
-                        </button>
                       </div>
                     </td>
                     <td className="border-b border-line p-0">
@@ -2370,16 +2457,34 @@ export default function WeeklyOutreachPage() {
                         placeholder="Trip, angle, reminder…"
                       />
                     </td>
-                    <td className="border-b border-line px-2 text-center">
-                      <button
-                        type="button"
-                        onClick={() => void moveRowToNextWeek(item)}
-                        disabled={movingRows.has(item.id)}
-                        className="whitespace-nowrap text-info underline underline-offset-2 hover:text-ink-secondary disabled:opacity-50"
-                        aria-label={`Move ${item.account_name} to next week`}
+                    <td className="sticky right-0 border-b border-line bg-inherit px-2">
+                      {/* Shown on hover (always on touch screens and while the row is moving). */}
+                      <div
+                        className={`flex items-center justify-end gap-1 ${
+                          movingRows.has(item.id)
+                            ? ""
+                            : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"
+                        }`}
                       >
-                        {movingRows.has(item.id) ? "Moving…" : "Move →"}
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => void moveRowToNextWeek(item)}
+                          disabled={movingRows.has(item.id)}
+                          className="h-8 whitespace-nowrap rounded-sm border border-line-strong bg-white px-2 text-xs text-ink hover:bg-surface-3 disabled:opacity-50"
+                          aria-label={`Move ${item.account_name} to next week`}
+                        >
+                          {movingRows.has(item.id) ? "Moving…" : "Next week →"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void removeRow(item)}
+                          disabled={movingRows.has(item.id)}
+                          className="h-8 whitespace-nowrap rounded-sm px-2 text-xs text-ink-secondary hover:bg-danger-soft hover:text-danger disabled:opacity-50"
+                          aria-label={`Remove ${item.account_name} from this week`}
+                        >
+                          Remove
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -2508,13 +2613,49 @@ export default function WeeklyOutreachPage() {
                     <td className="border-b border-line p-0">
                       <input ref={registerGridCell(items.length + draftIndex, 10)} readOnly onKeyDown={(event) => handleGridNavigation(event, items.length + draftIndex, 10)} className="h-11 w-full border-0 bg-transparent focus:outline-none focus:ring-1 focus:ring-inset focus:ring-ink" />
                     </td>
-                    <td className="border-b border-line" />
+                    <td className="sticky right-0 border-b border-line bg-inherit" />
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         </div>
+
+        {anyChecked ? (
+          // Bulk bar: appears only while rows are ticked, like Ramp's.
+          <div
+            role="toolbar"
+            aria-label="Selected rows"
+            className="fixed bottom-6 left-1/2 z-40 hidden -translate-x-1/2 items-center gap-1 rounded-md bg-ink py-1.5 pl-4 pr-1.5 text-sm text-white md:flex"
+          >
+            <span className="mr-2 whitespace-nowrap tabular-nums">{bulkBusy ?? `${checkedItems.length} selected`}</span>
+            <button
+              type="button"
+              onClick={() => void moveCheckedToNextWeek()}
+              disabled={bulkBusy !== null}
+              className="h-8 whitespace-nowrap rounded-sm bg-white px-3 text-ink hover:bg-surface-3 disabled:opacity-50"
+            >
+              Move to next week
+            </button>
+            <button
+              type="button"
+              onClick={() => void removeChecked()}
+              disabled={bulkBusy !== null}
+              className="h-8 whitespace-nowrap rounded-sm px-3 text-white/80 hover:bg-white/10 hover:text-white disabled:opacity-50"
+            >
+              Remove
+            </button>
+            <button
+              type="button"
+              onClick={() => setCheckedRows(new Set())}
+              disabled={bulkBusy !== null}
+              className="h-8 w-8 rounded-sm text-white/70 hover:bg-white/10 hover:text-white disabled:opacity-50"
+              aria-label="Clear selection"
+            >
+              ×
+            </button>
+          </div>
+        ) : null}
 
         <p className="text-xs text-ink-secondary">
           Add companies from the box at the top (press / to jump there), or paste Excel Type + Company columns into the empty rows. Entries from Open Tasks and Re-Contact are added to the bottom automatically. The sheet keeps five empty rows after the weekly target and continues expanding beyond 30. On desktop, Shift + Space selects a saved row and Ctrl + - removes it.
