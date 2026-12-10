@@ -2238,10 +2238,12 @@ export default function WeeklyOutreachPage() {
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1540px] border-separate border-spacing-0 text-sm">
+            {/* Column minimums add up to the table minimum, so no column gets squeezed;
+                the table scrolls instead, and the pinned row actions never need to. */}
+            <table className="w-full min-w-[1728px] border-separate border-spacing-0 text-sm">
               <thead className="sticky top-0 z-10 bg-white text-left text-xs font-normal text-ink-secondary">
                 <tr className="group/head">
-                  <th className="w-10 border-b border-line px-2 py-2 text-center font-normal">
+                  <th className="w-10 min-w-10 border-b border-line px-2 py-2 text-center font-normal">
                     <label className="flex cursor-pointer items-center justify-center">
                       <input
                         type="checkbox"
@@ -2253,19 +2255,19 @@ export default function WeeklyOutreachPage() {
                       <span className={anyChecked ? "hidden" : "group-hover/head:hidden"}>#</span>
                     </label>
                   </th>
-                  <th className="w-24 border-b border-line px-2 py-2 font-normal">Type</th>
+                  <th className="min-w-[4.5rem] border-b border-line px-2 py-2 font-normal">Type</th>
                   <th className="min-w-60 border-b border-line px-2 py-2 font-normal">Company</th>
                   <th className="min-w-40 border-b border-line px-2 py-2 font-normal">Industry</th>
                   <th className="min-w-32 border-b border-line px-2 py-2 font-normal">Country</th>
                   <th className="min-w-28 border-b border-line px-2 py-2 font-normal">City</th>
-                  <th className="w-24 border-b border-line px-2 py-2 font-normal">Tier</th>
-                  <th className="min-w-48 border-b border-line px-2 py-2 font-normal">Subgroup / Sequence</th>
-                  <th className="w-24 border-b border-line px-2 py-2 font-normal">Source</th>
-                  <th className="w-32 border-b border-line px-2 py-2 font-normal">Status</th>
-                  <th className="w-36 border-b border-line px-2 py-2 font-normal">Draft RCE?</th>
-                  <th className="min-w-52 border-b border-line px-2 py-2 font-normal">Trip / Notes</th>
+                  <th className="min-w-20 border-b border-line px-2 py-2 font-normal">Tier</th>
+                  <th className="min-w-44 border-b border-line px-2 py-2 font-normal">Subgroup / Sequence</th>
+                  <th className="min-w-24 border-b border-line px-2 py-2 font-normal">Source</th>
+                  <th className="min-w-32 border-b border-line px-2 py-2 font-normal">Status</th>
+                  <th className="min-w-36 border-b border-line px-2 py-2 font-normal">Draft RCE?</th>
+                  <th className="min-w-48 border-b border-line px-2 py-2 font-normal">Trip / Notes</th>
                   {/* Row actions, pinned to the right edge so they never need a scroll. */}
-                  <th className="sticky right-0 w-40 border-b border-line bg-white p-0" aria-label="Row actions" />
+                  <th className="sticky right-0 w-40 min-w-40 border-b border-line bg-white p-0" aria-label="Row actions" />
                 </tr>
               </thead>
               <tbody>
