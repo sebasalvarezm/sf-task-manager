@@ -2257,14 +2257,15 @@ export default function WeeklyOutreachPage() {
                   </th>
                   <th className="min-w-[4.5rem] border-b border-line px-2 py-2 font-normal">Type</th>
                   <th className="min-w-60 border-b border-line px-2 py-2 font-normal">Company</th>
+                  {/* What needs doing sits next to the company; reference columns follow. */}
+                  <th className="min-w-32 border-b border-line px-2 py-2 font-normal">Status</th>
+                  <th className="min-w-36 border-b border-line px-2 py-2 font-normal">Draft RCE?</th>
                   <th className="min-w-40 border-b border-line px-2 py-2 font-normal">Industry</th>
                   <th className="min-w-32 border-b border-line px-2 py-2 font-normal">Country</th>
                   <th className="min-w-28 border-b border-line px-2 py-2 font-normal">City</th>
                   <th className="min-w-20 border-b border-line px-2 py-2 font-normal">Tier</th>
                   <th className="min-w-44 border-b border-line px-2 py-2 font-normal">Subgroup / Sequence</th>
                   <th className="min-w-24 border-b border-line px-2 py-2 font-normal">Source</th>
-                  <th className="min-w-32 border-b border-line px-2 py-2 font-normal">Status</th>
-                  <th className="min-w-36 border-b border-line px-2 py-2 font-normal">Draft RCE?</th>
                   <th className="min-w-48 border-b border-line px-2 py-2 font-normal">Trip / Notes</th>
                   {/* Row actions, pinned to the right edge so they never need a scroll. */}
                   <th className="sticky right-0 w-40 min-w-40 border-b border-line bg-white p-0" aria-label="Row actions" />
@@ -2323,29 +2324,11 @@ export default function WeeklyOutreachPage() {
                         />
                       </div>
                     </td>
-                    <td className="border-b border-line p-0">
-                      <input key={cellKey(item.id, "industry", item.industry)} ref={registerGridCell(index, 2)} defaultValue={item.industry ?? ""} onKeyDown={(event) => handleGridNavigation(event, index, 2)} onFocus={() => freezeCell(item.id, "industry", item.industry)} onBlur={(event) => { releaseCell(item.id, "industry"); void updateRow(item, { industry: event.target.value || null }); }} className="h-11 w-full border-0 bg-transparent px-2 focus:outline-none focus:ring-1 focus:ring-inset focus:ring-ink" />
-                    </td>
-                    <td className="border-b border-line p-0">
-                      <input key={cellKey(item.id, "country", item.country)} ref={registerGridCell(index, 3)} defaultValue={item.country ?? ""} onKeyDown={(event) => handleGridNavigation(event, index, 3)} onFocus={() => freezeCell(item.id, "country", item.country)} onBlur={(event) => { releaseCell(item.id, "country"); void updateRow(item, { country: event.target.value || null }); }} className="h-11 w-full border-0 bg-transparent px-2 focus:outline-none focus:ring-1 focus:ring-inset focus:ring-ink" />
-                    </td>
-                    <td className="border-b border-line p-0">
-                      <input key={cellKey(item.id, "city", item.city)} ref={registerGridCell(index, 4)} defaultValue={item.city ?? ""} onKeyDown={(event) => handleGridNavigation(event, index, 4)} onFocus={() => freezeCell(item.id, "city", item.city)} onBlur={(event) => { releaseCell(item.id, "city"); void updateRow(item, { city: event.target.value || null }); }} className="h-11 w-full border-0 bg-transparent px-2 focus:outline-none focus:ring-1 focus:ring-inset focus:ring-ink" />
-                    </td>
-                    <td className="border-b border-line p-0">
-                      <input key={cellKey(item.id, "tier", item.tier)} ref={registerGridCell(index, 5)} defaultValue={item.tier ?? ""} onKeyDown={(event) => handleGridNavigation(event, index, 5)} onFocus={() => freezeCell(item.id, "tier", item.tier)} onBlur={(event) => { releaseCell(item.id, "tier"); void updateRow(item, { tier: event.target.value || null }); }} className="h-11 w-full border-0 bg-transparent px-2 focus:outline-none focus:ring-1 focus:ring-inset focus:ring-ink" />
-                    </td>
-                    <td className="border-b border-line p-0">
-                      <input key={cellKey(item.id, "group_name", item.group_name)} ref={registerGridCell(index, 6)} defaultValue={item.group_name ?? ""} onKeyDown={(event) => handleGridNavigation(event, index, 6)} onFocus={() => freezeCell(item.id, "group_name", item.group_name)} onBlur={(event) => { releaseCell(item.id, "group_name"); void updateRow(item, { groupName: event.target.value || null }); }} className="h-11 w-full border-0 bg-transparent px-2 focus:outline-none focus:ring-1 focus:ring-inset focus:ring-ink" />
-                    </td>
-                    <td className="border-b border-line p-0">
-                      <input ref={registerGridCell(index, 7)} readOnly value={item.source} onKeyDown={(event) => handleGridNavigation(event, index, 7)} className="h-11 w-full border-0 bg-transparent px-2 capitalize text-ink-secondary focus:outline-none focus:ring-1 focus:ring-inset focus:ring-ink" />
-                    </td>
                     <td className="border-b border-line px-1">
                       <select
-                        ref={registerGridCell(index, 8)}
+                        ref={registerGridCell(index, 2)}
                         value={item.status}
-                        onKeyDown={(event) => handleGridNavigation(event, index, 8)}
+                        onKeyDown={(event) => handleGridNavigation(event, index, 2)}
                         onChange={(event) => {
                           const status = event.target.value as WeeklyOutreachStatus;
                           updateRow(item, {
@@ -2378,9 +2361,9 @@ export default function WeeklyOutreachPage() {
                           </span>
                         ) : (
                           <button
-                            ref={registerGridCell(index, 9)}
+                            ref={registerGridCell(index, 3)}
                             type="button"
-                            onKeyDown={(event) => handleGridNavigation(event, index, 9)}
+                            onKeyDown={(event) => handleGridNavigation(event, index, 3)}
                             onClick={() =>
                               (item.rce_follow_up_trackable || item.rce_manual_link_pending)
                                 ? void openFollowUp(item)
@@ -2405,11 +2388,11 @@ export default function WeeklyOutreachPage() {
                       ) : item.outreach_type === "RCE" && !item.draft ? (
                         <div className="flex h-11 items-center gap-2 px-2">
                           <input
-                            ref={registerGridCell(index, 9)}
+                            ref={registerGridCell(index, 3)}
                             type="checkbox"
                             checked={item.rce_draft_enabled !== false}
                             disabled={preparingRces.has(item.id)}
-                            onKeyDown={(event) => handleGridNavigation(event, index, 9)}
+                            onKeyDown={(event) => handleGridNavigation(event, index, 3)}
                             onChange={(event) =>
                               void updateRow(item, {
                                 rceDraftEnabled: event.target.checked,
@@ -2433,19 +2416,37 @@ export default function WeeklyOutreachPage() {
                         </div>
                       ) : item.outreach_type === "RCE" && item.draft ? (
                         <button
-                          ref={registerGridCell(index, 9)}
+                          ref={registerGridCell(index, 3)}
                           type="button"
-                          onKeyDown={(event) => handleGridNavigation(event, index, 9)}
+                          onKeyDown={(event) => handleGridNavigation(event, index, 3)}
                           onClick={() => openRceReview(item)}
                           className="h-11 w-full px-2 text-left text-info underline underline-offset-2 hover:bg-surface-3"
                         >
                           Review
                         </button>
                       ) : (
-                        <button ref={registerGridCell(index, 9)} type="button" onKeyDown={(event) => handleGridNavigation(event, index, 9)} className="h-11 w-full px-2 text-left text-ink-muted">
+                        <button ref={registerGridCell(index, 3)} type="button" onKeyDown={(event) => handleGridNavigation(event, index, 3)} className="h-11 w-full px-2 text-left text-ink-muted">
                           {item.outreach_type === "E1" ? (item.sourcing_job_id ? "In Sourcing" : "—") : "—"}
                         </button>
                       )}
+                    </td>
+                    <td className="border-b border-line p-0">
+                      <input key={cellKey(item.id, "industry", item.industry)} ref={registerGridCell(index, 4)} defaultValue={item.industry ?? ""} onKeyDown={(event) => handleGridNavigation(event, index, 4)} onFocus={() => freezeCell(item.id, "industry", item.industry)} onBlur={(event) => { releaseCell(item.id, "industry"); void updateRow(item, { industry: event.target.value || null }); }} className="h-11 w-full border-0 bg-transparent px-2 focus:outline-none focus:ring-1 focus:ring-inset focus:ring-ink" />
+                    </td>
+                    <td className="border-b border-line p-0">
+                      <input key={cellKey(item.id, "country", item.country)} ref={registerGridCell(index, 5)} defaultValue={item.country ?? ""} onKeyDown={(event) => handleGridNavigation(event, index, 5)} onFocus={() => freezeCell(item.id, "country", item.country)} onBlur={(event) => { releaseCell(item.id, "country"); void updateRow(item, { country: event.target.value || null }); }} className="h-11 w-full border-0 bg-transparent px-2 focus:outline-none focus:ring-1 focus:ring-inset focus:ring-ink" />
+                    </td>
+                    <td className="border-b border-line p-0">
+                      <input key={cellKey(item.id, "city", item.city)} ref={registerGridCell(index, 6)} defaultValue={item.city ?? ""} onKeyDown={(event) => handleGridNavigation(event, index, 6)} onFocus={() => freezeCell(item.id, "city", item.city)} onBlur={(event) => { releaseCell(item.id, "city"); void updateRow(item, { city: event.target.value || null }); }} className="h-11 w-full border-0 bg-transparent px-2 focus:outline-none focus:ring-1 focus:ring-inset focus:ring-ink" />
+                    </td>
+                    <td className="border-b border-line p-0">
+                      <input key={cellKey(item.id, "tier", item.tier)} ref={registerGridCell(index, 7)} defaultValue={item.tier ?? ""} onKeyDown={(event) => handleGridNavigation(event, index, 7)} onFocus={() => freezeCell(item.id, "tier", item.tier)} onBlur={(event) => { releaseCell(item.id, "tier"); void updateRow(item, { tier: event.target.value || null }); }} className="h-11 w-full border-0 bg-transparent px-2 focus:outline-none focus:ring-1 focus:ring-inset focus:ring-ink" />
+                    </td>
+                    <td className="border-b border-line p-0">
+                      <input key={cellKey(item.id, "group_name", item.group_name)} ref={registerGridCell(index, 8)} defaultValue={item.group_name ?? ""} onKeyDown={(event) => handleGridNavigation(event, index, 8)} onFocus={() => freezeCell(item.id, "group_name", item.group_name)} onBlur={(event) => { releaseCell(item.id, "group_name"); void updateRow(item, { groupName: event.target.value || null }); }} className="h-11 w-full border-0 bg-transparent px-2 focus:outline-none focus:ring-1 focus:ring-inset focus:ring-ink" />
+                    </td>
+                    <td className="border-b border-line p-0">
+                      <input ref={registerGridCell(index, 9)} readOnly value={item.source} onKeyDown={(event) => handleGridNavigation(event, index, 9)} className="h-11 w-full border-0 bg-transparent px-2 capitalize text-ink-secondary focus:outline-none focus:ring-1 focus:ring-inset focus:ring-ink" />
                     </td>
                     <td className="border-b border-line p-0">
                       <input
@@ -2587,16 +2588,22 @@ export default function WeeklyOutreachPage() {
                         </div>
                       ) : null}
                     </td>
+                    <td className="border-b border-line p-0">
+                      <input ref={registerGridCell(items.length + draftIndex, 2)} readOnly value="Queued" onKeyDown={(event) => handleGridNavigation(event, items.length + draftIndex, 2)} className="h-11 w-full border-0 bg-transparent px-2 text-ink-secondary focus:outline-none focus:ring-1 focus:ring-inset focus:ring-ink" />
+                    </td>
+                    <td className="border-b border-line p-0">
+                      <button ref={registerGridCell(items.length + draftIndex, 3)} type="button" onKeyDown={(event) => handleGridNavigation(event, items.length + draftIndex, 3)} className="h-11 w-full focus:outline-none focus:ring-1 focus:ring-inset focus:ring-ink" aria-label="Empty draft cell" />
+                    </td>
                     {Array.from({ length: 5 }, (_, emptyIndex) => (
                       <td key={emptyIndex} className="border-b border-line p-0">
                         <input
-                          ref={registerGridCell(items.length + draftIndex, emptyIndex + 2)}
+                          ref={registerGridCell(items.length + draftIndex, emptyIndex + 4)}
                           readOnly
                           onKeyDown={(event) =>
                             handleGridNavigation(
                               event,
                               items.length + draftIndex,
-                              emptyIndex + 2,
+                              emptyIndex + 4,
                             )
                           }
                           className="h-11 w-full border-0 bg-transparent focus:outline-none focus:ring-1 focus:ring-inset focus:ring-ink"
@@ -2604,13 +2611,7 @@ export default function WeeklyOutreachPage() {
                       </td>
                     ))}
                     <td className="border-b border-line p-0">
-                      <input ref={registerGridCell(items.length + draftIndex, 7)} readOnly value="Manual" onKeyDown={(event) => handleGridNavigation(event, items.length + draftIndex, 7)} className="h-11 w-full border-0 bg-transparent px-2 text-ink-secondary focus:outline-none focus:ring-1 focus:ring-inset focus:ring-ink" />
-                    </td>
-                    <td className="border-b border-line p-0">
-                      <input ref={registerGridCell(items.length + draftIndex, 8)} readOnly value="Queued" onKeyDown={(event) => handleGridNavigation(event, items.length + draftIndex, 8)} className="h-11 w-full border-0 bg-transparent px-2 text-ink-secondary focus:outline-none focus:ring-1 focus:ring-inset focus:ring-ink" />
-                    </td>
-                    <td className="border-b border-line p-0">
-                      <button ref={registerGridCell(items.length + draftIndex, 9)} type="button" onKeyDown={(event) => handleGridNavigation(event, items.length + draftIndex, 9)} className="h-11 w-full focus:outline-none focus:ring-1 focus:ring-inset focus:ring-ink" aria-label="Empty draft cell" />
+                      <input ref={registerGridCell(items.length + draftIndex, 9)} readOnly value="Manual" onKeyDown={(event) => handleGridNavigation(event, items.length + draftIndex, 9)} className="h-11 w-full border-0 bg-transparent px-2 text-ink-secondary focus:outline-none focus:ring-1 focus:ring-inset focus:ring-ink" />
                     </td>
                     <td className="border-b border-line p-0">
                       <input ref={registerGridCell(items.length + draftIndex, 10)} readOnly onKeyDown={(event) => handleGridNavigation(event, items.length + draftIndex, 10)} className="h-11 w-full border-0 bg-transparent focus:outline-none focus:ring-1 focus:ring-inset focus:ring-ink" />
