@@ -11,6 +11,7 @@ import TaskTable, { TaskAction, codeFor } from "@/app/components/TaskTable";
 import { ExportButton, exportName } from "@/app/components/ExportButton";
 import { linkCell, websiteCell, type ExportRequest } from "@/lib/xlsx-export-types";
 import { keepAfterFailure } from "@/lib/task-apply";
+import { overdueBefore } from "@/lib/task-overdue";
 import { shortDay, splitForSchedule, type ScheduledItem } from "@/lib/scheduled-actions-core";
 import ConnectSalesforce from "@/app/components/ConnectSalesforce";
 import { PageHeader } from "@/app/components/ui/PageHeader";
@@ -278,6 +279,15 @@ function TasksPageContent() {
         if (!t.ActivityDate) return false;
         return t.ActivityDate >= selectedWeek.start && t.ActivityDate <= selectedWeek.end;
       })
+    : [];
+
+  // Open tasks left behind in an earlier week, shown under this week's list
+  // (current or future weeks only) so nothing needs digging for week by week.
+  const overdueCutoff = overdueBefore(selectedWeek, format(new Date(), "yyyy-MM-dd"));
+  const overdueTasks = overdueCutoff
+    ? allTasks
+        .filter((t) => t.ActivityDate && t.ActivityDate < overdueCutoff)
+        .sort((a, b) => (a.ActivityDate ?? "").localeCompare(b.ActivityDate ?? ""))
     : [];
 
   // Accounts that fail the basics (founded after 2019, or fewer than 20 employees
@@ -672,8 +682,8 @@ function TasksPageContent() {
   const subtitle =
     connected === true
       ? `${weekTasks.length} task${weekTasks.length !== 1 ? "s" : ""} for selected week${
-          allTasks.length > 0 ? ` · ${allTasks.length} total open` : ""
-        }`
+          overdueTasks.length > 0 ? ` · ${overdueTasks.length} overdue below` : ""
+        }${allTasks.length > 0 ? ` · ${allTasks.length} total open` : ""}`
       : undefined;
 
   return (
@@ -813,6 +823,27 @@ function TasksPageContent() {
                 cancelBusy={scheduleBusy === "cancel"}
               />
             )}
+
+            {!tasksLoading && overdueTasks.length > 0 && overdueCutoff ? (
+              <section aria-label="Overdue tasks" className="space-y-2">
+                <div className="flex flex-wrap items-baseline gap-x-2">
+                  <h2 className="text-[15px] text-danger">Overdue · {overdueTasks.length}</h2>
+                  <p className="text-[13px] text-ink-secondary">
+                    Still open, dated before {format(new Date(`${overdueCutoff}T12:00:00`), "EEE MMM d")}. Same choices as above, and Apply covers both lists.
+                  </p>
+                </div>
+                <TaskTable
+                  tasks={overdueTasks}
+                  actions={actions}
+                  onActionChange={handleActionChange}
+                  nudges={nudges}
+                  onOpenNudge={setNudgeTask}
+                  waiting={waitingByTask}
+                  onCancelWaiting={(item) => void cancelWaiting([item.id])}
+                  cancelBusy={scheduleBusy === "cancel"}
+                />
+              </section>
+            ) : null}
 
             {applyResult && (
               <Alert
