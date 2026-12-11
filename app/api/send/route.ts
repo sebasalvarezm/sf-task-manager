@@ -15,7 +15,7 @@ function platformSequences(all: OutreachSequence[]): OutreachSequence[] {
   return Object.values(GROUP_SEQUENCE_NAMES).map((n) => byName.get(normalizeSequenceName(n))).filter((s): s is OutreachSequence => !!s);
 }
 import { currentWeekStart } from "@/lib/weekly-outreach";
-import { isVerifyConfigured } from "@/lib/email-verify";
+import { isVerifyConfigured, verifyEmail } from "@/lib/email-verify";
 import { getValidCredentials } from "@/lib/token-manager";
 import { firstPassIds } from "@/lib/draft-learning";
 
@@ -54,6 +54,7 @@ export async function GET(request: NextRequest) {
  *   settings { ...patch }     save settings (dryRun, sequenceMap, signatureText, reviewWithModel)
  *   first_pass { id, subject?, body?, note, clearFlags? }  Claude's first pass from Cowork: text and a note only, no model call, never approves
  *   undo_first_pass { id }    put the tool's draft back
+ *   check_email { email }     verify an address before adding it as a contact (saves nothing)
  */
 export async function POST(request: NextRequest) {
   if (!(await isAuthenticated())) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -70,6 +71,13 @@ export async function POST(request: NextRequest) {
       case "recheck": return NextResponse.json({ item: await recheckSend(need(body.id), { refreshContacts: true }) });
       case "restore": return NextResponse.json({ item: await restoreSend(need(body.id)) });
       case "rehook": return NextResponse.json({ item: await rehookSend(need(body.id)) });
+      case "check_email": {
+        // Check an address before adding it as a contact: nothing is saved.
+        const email = String((body as { email?: string }).email ?? "").trim().toLowerCase();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return NextResponse.json({ error: "That does not look like an email address." }, { status: 400 });
+        const v = await verifyEmail(email);
+        return NextResponse.json({ email, result: v.result, reason: v.reason });
+      }
       case "add_contact": {
         const c = (body as { contact?: { firstName?: string; lastName?: string; email?: string; title?: string } }).contact ?? {};
         return NextResponse.json({ item: await addContactAndUse(need(body.id), { firstName: c.firstName ?? "", lastName: c.lastName ?? "", email: c.email ?? "", title: c.title ?? null }) });

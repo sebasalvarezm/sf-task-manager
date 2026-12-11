@@ -619,6 +619,33 @@ function ReviewCard({ row, sequences, busy, open, sfUrl, onToggle, onApprove, on
   const [body, setBody] = useState(row.body ?? "");
   const [adding, setAdding] = useState(false);
   const [newContact, setNewContact] = useState({ firstName: "", lastName: "", email: "", title: "" });
+  // Addresses checked in the add-contact form, newest first. Checking saves
+  // nothing, so Seb can try a few versions before adding one.
+  const [checks, setChecks] = useState<Array<{ email: string; result: string }>>([]);
+  const [checking, setChecking] = useState(false);
+  const [checkError, setCheckError] = useState<string | null>(null);
+  async function checkEmail() {
+    const email = newContact.email.trim().toLowerCase();
+    if (!email || checking) return;
+    setCheckError(null);
+    const seen = checks.find((c) => c.email === email);
+    if (seen) {
+      // Already checked: bring it to the top instead of paying for it again.
+      setChecks([seen, ...checks.filter((c) => c.email !== email)]);
+      return;
+    }
+    setChecking(true);
+    try {
+      const res = await fetch("/api/send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "check_email", email }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? "Could not check that address.");
+      setChecks((previous) => [{ email, result: String(data.result) }, ...previous.filter((c) => c.email !== email)].slice(0, 6));
+    } catch (err) {
+      setCheckError(err instanceof Error ? err.message : "Could not check that address.");
+    } finally {
+      setChecking(false);
+    }
+  }
   const { copied, copy } = useCopy();
   const timer = useRef<number | null>(null);
   useEffect(() => {
@@ -698,7 +725,7 @@ function ReviewCard({ row, sequences, busy, open, sfUrl, onToggle, onApprove, on
                 <span>Contact</span>
                 <span className="flex flex-wrap items-center gap-x-3 text-[12px]">
                   {row.contact_email ? <button type="button" onClick={() => copy(row.contact_email ?? "", "email")} className={TEXT_BTN}>{copied === "email" ? "Copied" : "Copy email"}</button> : null}
-                  {editable ? <button type="button" onClick={() => setAdding((v) => !v)} className={TEXT_BTN}>{adding ? "Cancel" : "Add a contact"}</button> : null}
+                  {editable ? <button type="button" onClick={() => setAdding((v) => !v)} className={TEXT_BTN}>{adding ? "Cancel" : "Check or add a contact"}</button> : null}
                 </span>
               </span>
               <select disabled={!editable} value={row.contact_id ?? ""} onChange={(e) => onEdit({ contact_id: e.target.value || null })} className={INPUT}>
@@ -720,24 +747,56 @@ function ReviewCard({ row, sequences, busy, open, sfUrl, onToggle, onApprove, on
           </div>
           {adding ? (
             <form
-              className="rounded-sm border border-line bg-white p-3"
+              className="space-y-3 rounded-sm border border-line bg-white p-3"
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!newContact.email.trim() || !newContact.lastName.trim()) return;
                 onAddContact(newContact);
                 setAdding(false);
                 setNewContact({ firstName: "", lastName: "", email: "", title: "" });
+                setChecks([]);
               }}
             >
-              <div className="grid gap-2 sm:grid-cols-4">
+              <div>
+                <div className="flex gap-2">
+                  <input
+                    required
+                    type="email"
+                    placeholder="Email to check, e.g. jane.doe@company.com"
+                    value={newContact.email}
+                    onChange={(e) => setNewContact({ ...newContact, email: e.target.value })}
+                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void checkEmail(); } }}
+                    className={INPUT}
+                  />
+                  <Button variant="secondary" type="button" className="mt-1 max-md:h-11 md:h-8 shrink-0 whitespace-nowrap" loading={checking} disabled={!newContact.email.trim()} onClick={() => void checkEmail()}>
+                    Check
+                  </Button>
+                </div>
+                {checkError ? <p className="mt-1 text-[12px] text-danger">{checkError}</p> : null}
+                {checks.length > 0 ? (
+                  <ul className="mt-2 space-y-1 text-[12px]">
+                    {checks.map((c) => {
+                      const label = VERIFY_LABEL[c.result] ?? { text: c.result, tone: "text-ink-secondary" };
+                      return (
+                        <li key={c.email} className="flex flex-wrap items-center gap-x-2">
+                          <button type="button" onClick={() => setNewContact({ ...newContact, email: c.email })} className="break-all text-ink hover:underline" title="Use this address">
+                            {c.email}
+                          </button>
+                          <span className={label.tone}>{label.text}</span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : null}
+              </div>
+              <div className="grid gap-2 sm:grid-cols-3">
                 <input required placeholder="First name" value={newContact.firstName} onChange={(e) => setNewContact({ ...newContact, firstName: e.target.value })} className={INPUT} />
                 <input required placeholder="Last name" value={newContact.lastName} onChange={(e) => setNewContact({ ...newContact, lastName: e.target.value })} className={INPUT} />
-                <input required type="email" placeholder="Email" value={newContact.email} onChange={(e) => setNewContact({ ...newContact, email: e.target.value })} className={INPUT} />
                 <input placeholder="Title (optional)" value={newContact.title} onChange={(e) => setNewContact({ ...newContact, title: e.target.value })} className={INPUT} />
               </div>
-              <div className="mt-2 flex flex-wrap items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <Button variant="secondary" className="max-md:h-11 md:h-8 whitespace-nowrap" type="submit" loading={busy}>Add and use</Button>
-                <span className="text-[12px] text-ink-muted">Created on the account in Salesforce, then verified and used for this email.</span>
+                <span className="text-[12px] text-ink-muted">Check as many addresses as you like, nothing is saved. Add and use creates the contact on the account in Salesforce and uses it for this email.</span>
               </div>
             </form>
           ) : null}
